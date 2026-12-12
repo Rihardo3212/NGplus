@@ -177,18 +177,78 @@ fn same_file(target: &Path, entry: &FileEntry) -> bool {
     }
 }
 
-/// Copies a file and keeps its modified time.
+/// Copies a file and keeps its modified time and read-only flag.
 fn copy_file(from: &Path, to: &Path, modified: Option<SystemTime>) -> Result<()> {
     if let Some(parent) = to.parent() {
         crate::error::create_dir_all(parent)?;
     }
+    // An older copy of a read-only file can't be overwritten until the flag
+    // is off (only ever our own copy in the backup, or a temp file).
+    set_readonly(to, false);
     std::fs::copy(from, to).map_err(|e| Error::io("could not copy", from, e))?;
-    if let Some(time) = modified
-        && let Ok(file) = std::fs::OpenOptions::new().write(true).open(to)
-    {
-        let _ = file.set_modified(time);
+    if let Some(time) = modified {
+        // Windows copies the read-only flag too, and a read-only file can't
+        // be opened to set its time: lift the flag for a moment.
+        let readonly = is_readonly(to);
+        if readonly {
+            set_readonly(to, false);
+        }
+        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(to) {
+            let _ = file.set_modified(time);
+        }
+        if readonly {
+            set_readonly(to, true);
+        }
     }
     Ok(())
+}
+
+fn is_readonly(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly())
+}
+
+/// Sets or clears the read-only flag; nothing happens if the file is missing.
+fn set_readonly(path: &Path, on: bool) {
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() != on {
+            // Windows only: this is the read-only attribute, not Unix modes.
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(on);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+    }
+}
+
+/// Restores `from` over an existing `to` while keeping the existing file as
+/// `… (before NewGame+)`: the backup copy is written next to it first, so
+/// the user's file is only renamed once its replacement is ready. Returns
+/// the name the existing file got.
+fn replace_keeping(from: &Path, to: &Path, modified: Option<SystemTime>) -> Result<PathBuf> {
+    let name = to
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = to.with_file_name(format!("{name}.ngplus-restoring"));
+    copy_file(from, &temp, modified)?;
+    let aside = keep_name(to);
+    if let Err(e) = std::fs::rename(to, &aside) {
+        let _ = remove_temp(&temp);
+        return Err(Error::io("could not rename", to, e));
+    }
+    if let Err(e) = std::fs::rename(&temp, to) {
+        // Put the user's file back where it was.
+        let _ = std::fs::rename(&aside, to);
+        let _ = remove_temp(&temp);
+        return Err(Error::io("could not move into place", to, e));
+    }
+    Ok(aside)
+}
+
+/// Removes a temp file NewGame+ made itself (never a user file).
+fn remove_temp(temp: &Path) -> std::io::Result<()> {
+    set_readonly(temp, false);
+    std::fs::remove_file(temp)
 }
 
 /// A folder name that is safe as a directory name and unique in `taken`.
@@ -219,16 +279,40 @@ fn backup_dir_name(name: &str, taken: &mut BTreeSet<String>) -> String {
 }
 
 /// Copies files with byte-based progress. Returns (copied, skipped, errors).
+/// One file to copy. `keep_existing`: a different file is already at `to`
+/// and is kept under a new name (see [`replace_keeping`]).
+struct CopyJob {
+    from: PathBuf,
+    to: PathBuf,
+    entry: FileEntry,
+    keep_existing: bool,
+}
+
+impl CopyJob {
+    fn new(from: PathBuf, to: PathBuf, entry: FileEntry) -> Self {
+        CopyJob {
+            from,
+            to,
+            entry,
+            keep_existing: false,
+        }
+    }
+}
+
+/// Copies the files; returns how many were copied, how many existing files
+/// were kept under a new name, and the errors.
 fn copy_all(
     ctx: &StepContext,
-    jobs: &[(PathBuf, PathBuf, FileEntry)],
+    jobs: &[CopyJob],
     label: &str,
-) -> Result<(usize, Vec<String>)> {
-    let total: u64 = jobs.iter().map(|(_, _, e)| e.size).sum::<u64>().max(1);
+) -> Result<(usize, usize, Vec<String>)> {
+    let total: u64 = jobs.iter().map(|j| j.entry.size).sum::<u64>().max(1);
     let mut done_bytes = 0u64;
     let mut copied = 0;
+    let mut kept = 0;
     let mut errors = Vec::new();
-    for (i, (from, to, entry)) in jobs.iter().enumerate() {
+    for (i, job) in jobs.iter().enumerate() {
+        let (from, to, entry) = (&job.from, &job.to, &job.entry);
         ctx.check_cancelled()?;
         if i % 25 == 0 {
             ctx.progress(
@@ -240,7 +324,15 @@ fn copy_all(
                 ),
             );
         }
-        match copy_file(from, to, entry.modified) {
+        let result = if job.keep_existing {
+            replace_keeping(from, to, entry.modified).map(|aside| {
+                ctx.log(format!("kept {} as {}", to.display(), aside.display()));
+                kept += 1;
+            })
+        } else {
+            copy_file(from, to, entry.modified)
+        };
+        match result {
             Ok(()) => copied += 1,
             Err(e) => {
                 ctx.log(e.to_string());
@@ -249,7 +341,7 @@ fn copy_all(
         }
         done_bytes += entry.size;
     }
-    Ok((copied, errors))
+    Ok((copied, kept, errors))
 }
 
 fn error_summary(errors: &[String]) -> Vec<String> {
@@ -389,7 +481,7 @@ impl Step for FoldersBackup {
                 if same_file(&to, f) {
                     unchanged += 1;
                 } else {
-                    jobs.push((root.join(&f.rel), to, f.clone()));
+                    jobs.push(CopyJob::new(root.join(&f.rel), to, f.clone()));
                 }
             }
             saved.push(SavedFolder {
@@ -405,7 +497,7 @@ impl Step for FoldersBackup {
             plural(jobs.len(), "file"),
             unchanged
         ));
-        let (copied, errors) = copy_all(ctx, &jobs, "Copying folders")?;
+        let (copied, _, errors) = copy_all(ctx, &jobs, "Copying folders")?;
 
         crate::error::write_toml(
             base.join("folders.toml"),
@@ -565,32 +657,29 @@ impl Step for FoldersRestore {
     fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
         let mut jobs = Vec::new();
         let mut same = 0;
-        let mut kept_aside = 0;
         let mut skipped = 0;
-        let mut errors = Vec::new();
         for folder in &self.folders {
             let plan = self.plan(folder);
             same += plan.same;
-            jobs.extend(plan.new);
+            jobs.extend(
+                plan.new
+                    .into_iter()
+                    .map(|(from, to, f)| CopyJob::new(from, to, f)),
+            );
             for (from, to, f) in plan.differ {
                 match self.conflict {
                     Conflict::Skip => skipped += 1,
-                    Conflict::KeepBoth => {
-                        let aside = keep_name(&to);
-                        match std::fs::rename(&to, &aside) {
-                            Ok(()) => {
-                                ctx.log(format!("kept {} as {}", to.display(), aside.display()));
-                                kept_aside += 1;
-                                jobs.push((from, to, f));
-                            }
-                            Err(e) => errors.push(format!("{}: {e}", to.display())),
-                        }
-                    }
+                    // Renamed one at a time as each replacement is ready,
+                    // so a cancel never leaves a file renamed with nothing
+                    // in its place.
+                    Conflict::KeepBoth => jobs.push(CopyJob {
+                        keep_existing: true,
+                        ..CopyJob::new(from, to, f)
+                    }),
                 }
             }
         }
-        let (copied, copy_errors) = copy_all(ctx, &jobs, "Restoring folders")?;
-        errors.extend(copy_errors);
+        let (copied, kept_aside, errors) = copy_all(ctx, &jobs, "Restoring folders")?;
         ctx.progress(1.0, "Done");
         let mut report = StepReport::new(format!(
             "{} restored · {} already there · {} left as they were",
@@ -735,5 +824,84 @@ mod tests {
             "changed here",
             "the user's version is kept"
         );
+        let leftovers: Vec<_> = fs::read_dir(&src)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("ngplus-restoring"))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files left behind");
+    }
+
+    #[test]
+    fn read_only_files_back_up_twice_and_keep_their_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let file = src.join("locked.txt");
+        write(&file, "v1");
+        set_readonly(&file, true);
+        let spec = FolderSpec {
+            name: "Stuff".into(),
+            path: src.display().to_string(),
+            exclude: vec![],
+        };
+        let backup = BackupDir::new(dir.path().join("backup"));
+        ctx_run(&mut FoldersBackup::new(backup.clone(), vec![spec.clone()]));
+        let copy = backup.folders_dir().join("Stuff/locked.txt");
+        assert!(is_readonly(&copy));
+        let original = fs::metadata(&file).unwrap().modified().unwrap();
+        let copied = fs::metadata(&copy).unwrap().modified().unwrap();
+        assert!(
+            original
+                .duration_since(copied)
+                .unwrap_or_default()
+                .as_secs()
+                <= 2,
+            "modified time kept"
+        );
+
+        // The user changes it: the next backup must replace the read-only copy.
+        set_readonly(&file, false);
+        write(&file, "version two");
+        set_readonly(&file, true);
+        let report = ctx_run(&mut FoldersBackup::new(backup.clone(), vec![spec]));
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "version two");
+        set_readonly(&file, false);
+        set_readonly(&copy, false);
+    }
+
+    #[test]
+    fn cancel_during_keep_both_renames_nothing_unreplaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup_files = dir.path().join("b");
+        let target = dir.path().join("t");
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            write(&backup_files.join(name), "backup");
+            write(&target.join(name), "mine");
+        }
+        let jobs: Vec<CopyJob> = ["a.txt", "b.txt", "c.txt"]
+            .iter()
+            .map(|n| CopyJob {
+                keep_existing: true,
+                ..CopyJob::new(
+                    backup_files.join(n),
+                    target.join(n),
+                    FileEntry {
+                        rel: PathBuf::from(n),
+                        size: 6,
+                        modified: None,
+                    },
+                )
+            })
+            .collect();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+        let log = crate::job::JobLog::none();
+        let ctx = StepContext::new(0, &tx, &cancel, &log);
+        assert!(copy_all(&ctx, &jobs, "x").is_err(), "cancelled");
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            assert_eq!(fs::read_to_string(target.join(name)).unwrap(), "mine");
+        }
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 3, "nothing renamed");
     }
 }

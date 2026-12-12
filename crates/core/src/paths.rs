@@ -120,12 +120,14 @@ const USER_SHELL_FOLDERS: &str =
 /// goes where Windows really keeps it now, e.g. `...\OneDrive\Documents`
 /// when OneDrive backs it up, or `D:\Documents` when it was moved.
 pub fn expand_folder(input: &str) -> String {
-    use crate::registry::{Hive, RegData, Registry, WinRegistry};
+    use crate::registry::{Hive, Registry, WinRegistry};
     let expanded = expand_env(input);
     let home = std::env::var("USERPROFILE").ok();
     resolve_known_folder(&expanded, home.as_deref(), |value| {
         match WinRegistry.get(Hive::CurrentUser, USER_SHELL_FOLDERS, value) {
-            Ok(Some(RegData::String(s))) if !s.trim().is_empty() => Some(expand_env(&s)),
+            Ok(Some(d)) if d.text().is_some_and(|s| !s.trim().is_empty()) => {
+                d.text().map(expand_env)
+            }
             _ => None,
         }
     })

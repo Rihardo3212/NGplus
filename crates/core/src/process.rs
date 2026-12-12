@@ -92,6 +92,75 @@ pub fn run_streaming_idle(
     stream(cmd, cancel, Some(idle), on_line)
 }
 
+/// A Windows job object holding a child and everything it starts (winget's
+/// installers: msiexec, NSIS setups...), so stopping it stops them all.
+/// Without it, killing winget leaves the installer running and holding the
+/// output pipes, and NewGame+ would wait for them forever. Processes are not
+/// killed when NewGame+ just closes the handle (an installer may start the
+/// installed app at the end, which must keep running).
+struct ProcessGroup {
+    #[cfg(windows)]
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+impl ProcessGroup {
+    /// Puts `child` in a new job. `None` if Windows refuses (then only the
+    /// child itself can be stopped).
+    fn new(child: &std::process::Child) -> Option<Self> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::Foundation::CloseHandle;
+            use windows_sys::Win32::System::JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW,
+            };
+            // SAFETY: plain Win32 calls with valid arguments; the job handle
+            // is owned by the returned value and closed in Drop.
+            #[allow(unsafe_code)]
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return None;
+                }
+                if AssignProcessToJobObject(job, child.as_raw_handle() as _) == 0 {
+                    CloseHandle(job);
+                    return None;
+                }
+                Some(ProcessGroup { job })
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            None
+        }
+    }
+
+    fn kill_all(&self) {
+        #[cfg(windows)]
+        // SAFETY: `job` is a valid job handle owned by self.
+        #[allow(unsafe_code)]
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job, 1);
+        }
+    }
+}
+
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        // SAFETY: closes the handle made in `new`, once.
+        #[allow(unsafe_code)]
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.job);
+        }
+    }
+}
+
+/// How long to wait for the output pipes to close after stopping a program,
+/// in case something outside the job still holds them.
+const PIPE_GRACE: Duration = Duration::from_secs(10);
+
 fn stream(
     mut cmd: Command,
     cancel: &AtomicBool,
@@ -106,6 +175,7 @@ fn stream(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| not_found_or(&program, e))?;
+    let group = ProcessGroup::new(&child);
 
     let (tx, rx) = std::sync::mpsc::channel::<(bool, Vec<u8>)>();
     let mut readers = Vec::new();
@@ -146,7 +216,9 @@ fn stream(
 
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let mut pending = Vec::new();
+    // One unfinished line per pipe, so stdout and stderr don't mix halves.
+    let mut pending_out = Vec::new();
+    let mut pending_err = Vec::new();
     let flush_lines = |pending: &mut Vec<u8>, on_line: &mut dyn FnMut(&str), all: bool| {
         while let Some(pos) = pending.iter().position(|b| *b == b'\n' || *b == b'\r') {
             let line: Vec<u8> = pending.drain(..=pos).collect();
@@ -166,7 +238,15 @@ fn stream(
     };
 
     let mut killed = false;
+    let mut killed_at = std::time::Instant::now();
     let mut stalled = false;
+    let mut pipes_closed = false;
+    let stop = |child: &mut std::process::Child| {
+        if let Some(group) = &group {
+            group.kill_all();
+        }
+        let _ = child.kill();
+    };
     let last_change = std::cell::Cell::new(std::time::Instant::now());
     let mut last_line = String::new();
     let mut watch = |line: &str| {
@@ -179,33 +259,48 @@ fn stream(
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok((is_err, chunk)) => {
-                if is_err {
-                    stderr.extend_from_slice(&chunk);
+                let (all, pending) = if is_err {
+                    (&mut stderr, &mut pending_err)
                 } else {
-                    stdout.extend_from_slice(&chunk);
-                }
+                    (&mut stdout, &mut pending_out)
+                };
+                all.extend_from_slice(&chunk);
                 pending.extend_from_slice(&chunk);
-                flush_lines(&mut pending, &mut watch, false);
+                flush_lines(pending, &mut watch, false);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                pipes_closed = true;
+                break;
+            }
         }
         if killed {
+            // Something outside the job may still hold the pipes: don't
+            // wait for them forever.
+            if killed_at.elapsed() >= PIPE_GRACE {
+                break;
+            }
             continue;
         }
         if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
+            stop(&mut child);
             killed = true;
+            killed_at = std::time::Instant::now();
         } else if idle.is_some_and(|limit| last_change.get().elapsed() >= limit) {
-            let _ = child.kill();
+            stop(&mut child);
             killed = true;
+            killed_at = std::time::Instant::now();
             stalled = true;
         }
     }
-    flush_lines(&mut pending, &mut watch, true);
-    for r in readers {
-        let _ = r.join();
+    flush_lines(&mut pending_out, &mut watch, true);
+    flush_lines(&mut pending_err, &mut watch, true);
+    if pipes_closed {
+        for r in readers {
+            let _ = r.join();
+        }
     }
+    // Otherwise the reader threads end by themselves once the pipes close.
     let status = child.wait().map_err(|e| not_found_or(&program, e))?;
     if stalled {
         let minutes = idle.map(|d| d.as_secs().div_ceil(60)).unwrap_or_default();
@@ -365,6 +460,40 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("no progress"), "{err}");
         assert_eq!(lines, ["start"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancel_stops_child_processes_too() {
+        // cmd starts ping (like winget starts an installer); ping holds the
+        // output pipes for a minute. Cancel must stop both right away.
+        let mut cmd = command("cmd.exe");
+        cmd.args(["/C", "echo start&& ping -n 60 127.0.0.1"]);
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(700));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let started = std::time::Instant::now();
+        let err = run_streaming(cmd, &cancel, |_| {}).unwrap_err();
+        assert!(matches!(err, Error::Cancelled), "{err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "took {:?}: the child kept the pipes open",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stdout_and_stderr_lines_stay_whole() {
+        let mut cmd = command("cmd.exe");
+        cmd.args(["/C", "echo out-line&& echo err-line 1>&2&& echo out-two"]);
+        let mut lines = Vec::new();
+        run_streaming(cmd, &AtomicBool::new(false), |l| lines.push(l.to_string())).unwrap();
+        lines.sort();
+        assert_eq!(lines, ["err-line", "out-line", "out-two"]);
     }
 
     #[test]

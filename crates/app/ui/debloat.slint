@@ -225,7 +225,7 @@ export component DebloatScreen inherits VerticalLayout {
                 horizontal-stretch: 1;
                 preferred-width: 100px;
                 title: @tr("Light");
-                text: @tr("Ads, tips and web search off. Nothing removed.");
+                text: @tr("Ad tracking, feedback pop-ups and extra diagnostic data off. Nothing removed.");
                 selected: DebloatState.preset-index == 0;
                 clicked => {
                     DebloatState.set-preset(0);
@@ -236,7 +236,7 @@ export component DebloatScreen inherits VerticalLayout {
                 horizontal-stretch: 1;
                 preferred-width: 100px;
                 title: @tr("Recommended");
-                text: @tr("Light, plus remove bloat apps, Copilot and Recall off, and a faster power plan.");
+                text: @tr("Light, plus remove bloat apps and Copilot, web search and Recall off, and a faster power plan.");
                 best: true;
                 selected: DebloatState.preset-index == 1;
                 clicked => {

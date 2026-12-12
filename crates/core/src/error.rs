@@ -64,12 +64,34 @@ pub fn read_to_string(path: impl AsRef<Path>) -> Result<String> {
 }
 
 /// Writes a whole text file (creating parent folders), with the path in the error.
+///
+/// The text goes to a temp file next to `path` first and then replaces it in
+/// one rename, so a crash or power cut mid-write leaves the old file (an
+/// undo journal, the settings) instead of a cut-off one.
 pub fn write_string(path: impl AsRef<Path>, contents: &str) -> Result<()> {
+    use std::io::Write;
     let path = path.as_ref();
     if let Some(parent) = path.parent() {
         create_dir_all(parent)?;
     }
-    std::fs::write(path, contents).map_err(|e| Error::io("could not write", path, e))
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = path.with_file_name(format!("{name}.ngplus-tmp"));
+    let written = std::fs::File::create(&temp).and_then(|mut f| {
+        f.write_all(contents.as_bytes())?;
+        f.sync_all()
+    });
+    match written.and_then(|()| std::fs::rename(&temp, path)) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            // Some places refuse the rename (a read-only or open target):
+            // write it directly then, as before.
+            let _ = std::fs::remove_file(&temp);
+            std::fs::write(path, contents).map_err(|e| Error::io("could not write", path, e))
+        }
+    }
 }
 
 /// Creates a folder and its parents, with the path in the error.
@@ -89,4 +111,35 @@ pub fn read_toml<T: serde::de::DeserializeOwned>(path: impl AsRef<Path>) -> Resu
 pub fn write_toml<T: serde::Serialize>(path: impl AsRef<Path>, value: &T) -> Result<()> {
     let text = toml::to_string_pretty(value).map_err(|e| Error::msg(e.to_string()))?;
     write_string(path, &text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_string_replaces_whole_files_and_leaves_no_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("journal.toml");
+        write_string(&path, "first").unwrap();
+        write_string(&path, "second, longer").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second, longer");
+        let names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["journal.toml"]);
+    }
+
+    #[test]
+    fn falls_back_to_a_direct_write_when_the_temp_file_fails() {
+        // The temp name is taken by a folder, so the temp write fails; the
+        // file is still written.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.toml");
+        write_string(&path, "old").unwrap();
+        std::fs::create_dir(dir.path().join("journal.toml.ngplus-tmp")).unwrap();
+        write_string(&path, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    }
 }

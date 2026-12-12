@@ -46,7 +46,7 @@ pub struct TweakValue {
 
 impl TweakValue {
     fn is_on(&self, now: Option<&RegData>) -> bool {
-        now.is_some_and(|d| *d == self.on || self.also_on.contains(d))
+        now.is_some_and(|d| d.matches(&self.on) || self.also_on.iter().any(|a| d.matches(a)))
     }
 }
 
@@ -608,8 +608,24 @@ fn set_values(reg: &mut dyn Registry, tweak: &Tweak) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn restore_value_for_test(reg: &mut dyn Registry, prev: &PreviousValue) -> Result<()> {
+    restore_value(reg, prev)
+}
+
 fn restore_value(reg: &mut dyn Registry, prev: &PreviousValue) -> Result<()> {
     match &prev.data {
+        // Journals from before 0.13.6 saved other value types as text like
+        // "<REG_BINARY>"; writing that back would break the value. Leave it.
+        Some(RegData::String(s)) if s.starts_with("<REG_") && s.ends_with('>') => {
+            Err(Error::msg(format!(
+                r"{}\{}\{} was a {} value, which this older undo record can't put back; it was left as it is",
+                prev.hive,
+                prev.key,
+                prev.name,
+                s.trim_matches(['<', '>'])
+            )))
+        }
         Some(d) => reg.set(prev.hive, &prev.key, &prev.name, d),
         None => reg.delete(prev.hive, &prev.key, &prev.name),
     }

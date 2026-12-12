@@ -7,6 +7,31 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.13.6] - 2026-12-12
+
+### Fixed
+- **Folders, keep both**: a file on this PC is renamed to "… (before
+  NewGame+)" only once the backup copy is ready next to it, one file at a
+  time. Cancelling halfway no longer leaves renamed files with nothing in
+  their place.
+- **Folders**: read-only files no longer make the next backup fail, and
+  their modified time and read-only flag are kept.
+- Undo records, settings and other files NewGame+ writes are saved to a
+  temp file first and then swapped in, so a crash or power cut can't leave
+  a cut-off undo record.
+- **Cancel** stops the installer winget started too (msiexec, setup
+  programs), instead of waiting for it. Output lines from a program no
+  longer mix halves of normal and error output.
+- **After reset, apps**: "restart to finish" from winget counts as
+  installed (with a reminder to restart), not as failed. An install that
+  shows no progress for 45 minutes is stopped and the next app goes on.
+- **Undo** puts registry values back with the type they had (expandable
+  text, binary and others), instead of plain text. Older undo records
+  that saved such a value as "<REG_BINARY>" leave it alone instead of
+  writing that text.
+- **Debloat & Optimize**: the Light and Recommended descriptions now match
+  what each preset does (web search is turned off by Recommended).
+
 ## [0.13.5] - 2026-12-12
 
 ### Fixed
@@ -439,7 +464,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.5...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.6...HEAD
+[0.13.6]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.5...v0.13.6
 [0.13.5]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.2...v0.13.3

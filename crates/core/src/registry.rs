@@ -45,22 +45,70 @@ impl fmt::Display for Hive {
     }
 }
 
-/// The two value types NewGame+ writes.
+/// A registry value. NewGame+ writes `Dword` and `String`; the other two
+/// keep a value that was already there exactly as it was, so an undo puts
+/// back the same type (in a journal: `{ expand = "..." }` or
+/// `{ reg_type = 3, hex = "..." }`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RegData {
     Dword(u32),
     String(String),
+    /// REG_EXPAND_SZ: text with `%VARIABLES%`, expanded when read.
+    Expand {
+        expand: String,
+    },
+    /// Any other type, as its raw bytes in hex.
+    Raw {
+        reg_type: u32,
+        hex: String,
+    },
+}
+
+impl RegData {
+    /// The text of a REG_SZ or REG_EXPAND_SZ value.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            RegData::String(s) | RegData::Expand { expand: s } => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Same value for a tweak's purposes: REG_SZ and REG_EXPAND_SZ with the
+    /// same text count as equal.
+    pub fn matches(&self, other: &RegData) -> bool {
+        match (self.text(), other.text()) {
+            (Some(a), Some(b)) => a == b,
+            _ => self == other,
+        }
+    }
 }
 
 impl fmt::Display for RegData {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RegData::Dword(n) => write!(f, "{n}"),
-            RegData::String(s) if s.is_empty() => f.write_str("\"\""),
-            RegData::String(s) => write!(f, "\"{s}\""),
+            RegData::String(s) | RegData::Expand { expand: s } if s.is_empty() => {
+                f.write_str("\"\"")
+            }
+            RegData::String(s) | RegData::Expand { expand: s } => write!(f, "\"{s}\""),
+            RegData::Raw { reg_type, .. } => write!(f, "<type {reg_type}>"),
         }
     }
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 /// Read and write registry values. `name` "" is the key's default value.
@@ -102,6 +150,26 @@ mod win {
 
     use super::*;
 
+    fn reg_type_from(n: u32) -> Option<RegType> {
+        use RegType::*;
+        [
+            REG_NONE,
+            REG_SZ,
+            REG_EXPAND_SZ,
+            REG_BINARY,
+            REG_DWORD,
+            REG_DWORD_BIG_ENDIAN,
+            REG_LINK,
+            REG_MULTI_SZ,
+            REG_RESOURCE_LIST,
+            REG_FULL_RESOURCE_DESCRIPTOR,
+            REG_RESOURCE_REQUIREMENTS_LIST,
+            REG_QWORD,
+        ]
+        .into_iter()
+        .find(|t| t.clone() as u32 == n)
+    }
+
     fn root(hive: Hive) -> RegKey {
         RegKey::predef(match hive {
             Hive::CurrentUser => HKEY_CURRENT_USER,
@@ -121,15 +189,23 @@ mod win {
                 Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
                 Err(e) => return Err(reg_error("read", hive, key, e)),
             };
-            Ok(match raw.vtype {
-                RegType::REG_DWORD => u32::from_reg_value(&raw).ok().map(RegData::Dword),
-                RegType::REG_SZ | RegType::REG_EXPAND_SZ => {
-                    String::from_reg_value(&raw).ok().map(RegData::String)
-                }
-                // Other types are never written by NewGame+; treat them as
-                // "something else is there".
-                _ => Some(RegData::String(format!("<{:?}>", raw.vtype))),
-            })
+            let as_raw = |raw: &winreg::RegValue| RegData::Raw {
+                reg_type: raw.vtype.clone() as u32,
+                hex: to_hex(&raw.bytes),
+            };
+            Ok(Some(match raw.vtype {
+                RegType::REG_DWORD => u32::from_reg_value(&raw)
+                    .map(RegData::Dword)
+                    .unwrap_or_else(|_| as_raw(&raw)),
+                RegType::REG_SZ => String::from_reg_value(&raw)
+                    .map(RegData::String)
+                    .unwrap_or_else(|_| as_raw(&raw)),
+                RegType::REG_EXPAND_SZ => String::from_reg_value(&raw)
+                    .map(|expand| RegData::Expand { expand })
+                    .unwrap_or_else(|_| as_raw(&raw)),
+                // Kept byte for byte, so undo can put it back as it was.
+                _ => as_raw(&raw),
+            }))
         }
 
         fn set(&mut self, hive: Hive, key: &str, name: &str, data: &RegData) -> Result<()> {
@@ -139,6 +215,33 @@ mod win {
             match data {
                 RegData::Dword(n) => k.set_value(name, n),
                 RegData::String(s) => k.set_value(name, s),
+                RegData::Expand { expand } => {
+                    let bytes: Vec<u8> = expand
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .flat_map(u16::to_le_bytes)
+                        .collect();
+                    k.set_raw_value(
+                        name,
+                        &winreg::RegValue {
+                            bytes: bytes.into(),
+                            vtype: RegType::REG_EXPAND_SZ,
+                        },
+                    )
+                }
+                RegData::Raw { reg_type, hex } => {
+                    let (Some(vtype), Some(bytes)) = (reg_type_from(*reg_type), from_hex(hex))
+                    else {
+                        return Err(reg_error("write", hive, key, "unknown value type"));
+                    };
+                    k.set_raw_value(
+                        name,
+                        &winreg::RegValue {
+                            bytes: bytes.into(),
+                            vtype,
+                        },
+                    )
+                }
             }
             .map_err(|e| reg_error("write", hive, key, e))
         }
@@ -289,6 +392,72 @@ impl Registry for FakeRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_values_keep_their_type_through_a_journal() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Entry {
+            data: RegData,
+        }
+        for data in [
+            RegData::Dword(1),
+            RegData::String("plain".into()),
+            RegData::Expand {
+                expand: r"%USERPROFILE%\Documents".into(),
+            },
+            RegData::Raw {
+                reg_type: 3,
+                hex: "00ff10".into(),
+            },
+        ] {
+            let text = toml::to_string(&Entry { data: data.clone() }).unwrap();
+            let back: Entry = toml::from_str(&text).unwrap();
+            assert_eq!(back.data, data, "{text}");
+        }
+        assert_eq!(from_hex("00ff10"), Some(vec![0, 255, 16]));
+        assert_eq!(from_hex("0"), None);
+        assert_eq!(to_hex(&[0, 255, 16]), "00ff10");
+    }
+
+    #[test]
+    fn old_journal_placeholders_are_not_written_back() {
+        let mut reg = FakeRegistry::new();
+        let prev = crate::tweaks::PreviousValue {
+            hive: Hive::CurrentUser,
+            key: r"Software\Test".into(),
+            name: "Blob".into(),
+            data: Some(RegData::String("<REG_BINARY>".into())),
+        };
+        assert!(crate::tweaks::restore_value_for_test(&mut reg, &prev).is_err());
+        assert_eq!(
+            reg.get(Hive::CurrentUser, r"Software\Test", "Blob")
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn expand_and_plain_text_match_for_tweaks() {
+        let plain = RegData::String("x".into());
+        let expand = RegData::Expand { expand: "x".into() };
+        assert!(plain.matches(&expand) && expand.matches(&plain));
+        assert!(!plain.matches(&RegData::String("y".into())));
+        assert!(!RegData::Dword(1).matches(&RegData::String("1".into())));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_expand_values_are_read_as_expand() {
+        // Read-only: Documents' location is a REG_EXPAND_SZ on every PC.
+        let value = WinRegistry
+            .get(
+                Hive::CurrentUser,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+                "Personal",
+            )
+            .unwrap();
+        assert!(matches!(value, Some(RegData::Expand { .. })), "{value:?}");
+    }
 
     #[test]
     fn user_policies_need_admin() {

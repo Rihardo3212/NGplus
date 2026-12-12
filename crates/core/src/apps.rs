@@ -675,12 +675,41 @@ pub(crate) const ALREADY_INSTALLED: [i32; 2] = [
     0x8A15_0061_u32 as i32, // PACKAGE_ALREADY_INSTALLED
 ];
 
+/// Exit codes that mean "installed; restart Windows to finish": winget's
+/// INSTALL_REBOOT_REQUIRED_TO_FINISH and INSTALL_REBOOT_INITIATED, and an
+/// installer's own 3010 / 1641 in case one comes through as is.
+pub(crate) const INSTALLED_NEEDS_RESTART: [i32; 4] =
+    [0x8A15_0109_u32 as i32, 0x8A15_010B_u32 as i32, 3010, 1641];
+
+/// An install that shows no progress this long is stopped (an installer
+/// waiting on a hidden window). Big installers can sit on one line for a
+/// while, so this is generous.
+const INSTALL_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(45 * 60);
+
 /// How one app install ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallOutcome {
     Installed,
+    /// Installed, but Windows needs a restart to finish it.
+    InstalledNeedsRestart,
     AlreadyInstalled,
     Failed(String),
+}
+
+fn outcome_for(code: Option<i32>, last_line: &str) -> InstallOutcome {
+    match code {
+        Some(0) => InstallOutcome::Installed,
+        Some(code) if INSTALLED_NEEDS_RESTART.contains(&code) => {
+            InstallOutcome::InstalledNeedsRestart
+        }
+        Some(code) if ALREADY_INSTALLED.contains(&code) => InstallOutcome::AlreadyInstalled,
+        Some(code) => InstallOutcome::Failed(if last_line.is_empty() {
+            format!("winget exit code 0x{:08X}", code as u32)
+        } else {
+            last_line.to_string()
+        }),
+        None => InstallOutcome::Failed("winget stopped unexpectedly".into()),
+    }
 }
 
 /// After reset: reinstalls the chosen apps one by one.
@@ -721,23 +750,22 @@ impl AppsRestore {
             "--silent",
         ]);
         let mut last = String::new();
-        let out = process::run_streaming(cmd, ctx.cancel_flag(), |line| {
-            // Skip spinner and progress-bar frames.
-            if line.chars().any(|c| c.is_alphabetic()) && !line.contains('█') && !line.contains('▒')
-            {
-                last = line.to_string();
-            }
-        })?;
-        Ok(match out.code {
-            Some(0) => InstallOutcome::Installed,
-            Some(code) if ALREADY_INSTALLED.contains(&code) => InstallOutcome::AlreadyInstalled,
-            Some(code) => InstallOutcome::Failed(if last.is_empty() {
-                format!("winget exit code 0x{:08X}", code as u32)
-            } else {
-                last
-            }),
-            None => InstallOutcome::Failed("winget stopped unexpectedly".into()),
-        })
+        let result =
+            process::run_streaming_idle(cmd, ctx.cancel_flag(), INSTALL_IDLE_LIMIT, |line| {
+                // Skip spinner and progress-bar frames.
+                if line.chars().any(|c| c.is_alphabetic())
+                    && !line.contains('█')
+                    && !line.contains('▒')
+                {
+                    last = line.to_string();
+                }
+            });
+        match result {
+            Ok(out) => Ok(outcome_for(out.code, &last)),
+            // A stalled install fails on its own; the next app still runs.
+            Err(Error::Command { message, .. }) => Ok(InstallOutcome::Failed(message)),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -786,6 +814,7 @@ impl Step for AppsRestore {
         let total = self.apps.len().max(1);
         let (mut ok, mut skipped) = (0, 0);
         let mut failed: Vec<(String, String)> = Vec::new();
+        let mut needs_restart: Vec<String> = Vec::new();
         for (i, app) in self.apps.iter().enumerate() {
             ctx.check_cancelled()?;
             ctx.progress(
@@ -801,6 +830,11 @@ impl Step for AppsRestore {
                 InstallOutcome::Installed => {
                     ctx.log(format!("{} installed", app.id));
                     ok += 1;
+                }
+                InstallOutcome::InstalledNeedsRestart => {
+                    ctx.log(format!("{} installed; restart Windows to finish", app.id));
+                    ok += 1;
+                    needs_restart.push(app.name.clone());
                 }
                 InstallOutcome::AlreadyInstalled => {
                     ctx.log(format!("{} already installed", app.id));
@@ -819,6 +853,13 @@ impl Step for AppsRestore {
             skipped,
             failed.len()
         ));
+        if !needs_restart.is_empty() {
+            report.reboot_needed = true;
+            report.warnings.push(format!(
+                "Restart Windows to finish installing {}",
+                needs_restart.join(", ")
+            ));
+        }
         report.manual = self
             .manual
             .iter()
@@ -844,6 +885,31 @@ impl Step for AppsRestore {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn restart_codes_count_as_installed() {
+        assert_eq!(outcome_for(Some(0), ""), InstallOutcome::Installed);
+        for code in [0x8A15_0109_u32 as i32, 0x8A15_010B_u32 as i32, 3010, 1641] {
+            assert_eq!(
+                outcome_for(Some(code), "Restart your PC to finish installation."),
+                InstallOutcome::InstalledNeedsRestart,
+                "{code:#x}"
+            );
+        }
+        // "Restart, then try again" is a failure.
+        assert!(matches!(
+            outcome_for(Some(0x8A15_010A_u32 as i32), ""),
+            InstallOutcome::Failed(_)
+        ));
+        assert_eq!(
+            outcome_for(Some(0x8A15_0061_u32 as i32), ""),
+            InstallOutcome::AlreadyInstalled
+        );
+        assert_eq!(
+            outcome_for(Some(1), ""),
+            InstallOutcome::Failed("winget exit code 0x00000001".into())
+        );
+    }
 
     #[test]
     fn winget_program_uses_path_when_it_finds_winget() {
