@@ -59,6 +59,7 @@ struct Snapshot {
     manual: Vec<ManualItem>,
     warnings: Vec<String>,
     reboot: bool,
+    sign_out: bool,
 }
 
 fn apply(ui: &AppWindow, s: Snapshot) {
@@ -89,6 +90,7 @@ fn apply(ui: &AppWindow, s: Snapshot) {
     ));
     state.set_warnings(strings(&s.warnings));
     state.set_reboot_needed(s.reboot);
+    state.set_sign_out_needed(s.sign_out);
 }
 
 fn eta_text(start: Instant, overall: f32) -> String {
@@ -135,6 +137,7 @@ pub fn start(
         manual: Vec::new(),
         warnings: Vec::new(),
         reboot: false,
+        sign_out: false,
     };
     apply(ui, snap.clone());
 
@@ -179,6 +182,7 @@ pub fn start(
                             snap.manual.extend(report.manual.iter().cloned());
                             snap.warnings.extend(report.warnings.iter().cloned());
                             snap.reboot |= report.reboot_needed;
+                            snap.sign_out |= report.sign_out_needed;
                             ("done", report.summary.clone())
                         }
                         StepResult::Failed(e) => {

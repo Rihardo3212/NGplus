@@ -81,6 +81,10 @@ pub struct StepReport {
     pub manual: Vec<ManualItem>,
     pub warnings: Vec<String>,
     pub reboot_needed: bool,
+    /// Some changes show after signing out and back in. A reminder, not a
+    /// problem: it isn't listed with the warnings.
+    #[serde(default)]
+    pub sign_out_needed: bool,
 }
 
 impl StepReport {

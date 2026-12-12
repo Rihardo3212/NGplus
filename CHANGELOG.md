@@ -7,6 +7,14 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.13.8] - 2026-12-13
+
+### Fixed
+- "Sign out and back in to see every change" is now a note under the
+  result, not a red problem. A restore where everything worked no longer
+  shows a warning. The command line prints it (and "restart Windows") as a
+  note too.
+
 ## [0.13.7] - 2026-12-13
 
 Found in a full reset test in a virtual machine (Prepare USB answer file,
@@ -484,7 +492,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.7...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.8...HEAD
+[0.13.8]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.7...v0.13.8
 [0.13.7]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.6...v0.13.7
 [0.13.6]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.5...v0.13.6
 [0.13.5]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.4...v0.13.5

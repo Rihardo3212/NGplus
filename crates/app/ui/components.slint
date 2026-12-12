@@ -621,7 +621,7 @@ export component JobView inherits VerticalLayout {
     if JobState.finished && JobState.summary != "": Notice {
         kind: JobState.cancelled ? "warning" : JobState.warnings.length > 0 ? "warning" : "success";
         title: JobState.summary;
-        text: JobState.reboot-needed ? @tr("Restart your PC to finish some changes.") : "";
+        text: JobState.reboot-needed ? @tr("Restart your PC to finish some changes.") : JobState.sign-out-needed ? @tr("Sign out and back in to see every change.") : "";
     }
 
     HorizontalLayout {

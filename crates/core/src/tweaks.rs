@@ -989,9 +989,7 @@ impl Step for SettingsRestore {
         ctx.progress(1.0, "Done");
         let mut report = StepReport::new(format!("{} turned on", plural(done, "setting")));
         match restart {
-            Restart::Explorer => report
-                .warnings
-                .push("Sign out and back in to see every change.".into()),
+            Restart::Explorer => report.sign_out_needed = true,
             Restart::Reboot => report.reboot_needed = true,
             Restart::None => {}
         }
@@ -1168,9 +1166,7 @@ impl Step for SettingsUndo {
         ctx.progress(1.0, "Done");
         let mut report = StepReport::new(format!("{} undone", plural(done, "setting")));
         match restart {
-            Restart::Explorer => report
-                .warnings
-                .push("Sign out and back in to see every change.".into()),
+            Restart::Explorer => report.sign_out_needed = true,
             Restart::Reboot => report.reboot_needed = true,
             Restart::None => {}
         }
@@ -1539,6 +1535,23 @@ on = 1
             "custom-only stays unticked"
         );
         assert_eq!(Preset::from_name(" Recommended"), Some(Preset::Recommended));
+    }
+
+    #[test]
+    fn sign_out_is_a_reminder_not_a_problem() {
+        let dir = tempfile::tempdir().unwrap();
+        let reg =
+            FakeRegistry::new().with(Hive::CurrentUser, ADV, "HideFileExt", RegData::Dword(1));
+        let mut step = SettingsRestore::with_host(
+            vec!["show_file_extensions".into()],
+            host(reg),
+            dir.path().join("j.toml"),
+            26100,
+        );
+        let report = ctx_run(&mut step);
+        assert!(report.sign_out_needed);
+        assert!(!report.reboot_needed);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     }
 
     #[test]

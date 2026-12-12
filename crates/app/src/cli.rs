@@ -802,6 +802,11 @@ fn run_steps(
                     for w in &report.warnings {
                         println!("   warning: {w}");
                     }
+                    if report.reboot_needed {
+                        println!("   note: restart Windows to finish some changes");
+                    } else if report.sign_out_needed {
+                        println!("   note: sign out and back in to see every change");
+                    }
                     manual.extend(report.manual);
                 }
                 StepResult::Failed(e) => {
