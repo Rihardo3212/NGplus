@@ -7,6 +7,26 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.13.7] - 2026-12-13
+
+Found in a full reset test in a virtual machine (Prepare USB answer file,
+new account name, offline).
+
+### Fixed
+- When NewGame+ runs from the desktop (where Prepare USB puts it), its
+  settings file no longer shows up there as an icon; it goes to
+  %LOCALAPPDATA%\NewGamePlus. A file left on the desktop by 0.13.4 to 0.13.6
+  is moved there once.
+- **Before reset**: the game save progress no longer shows more than the
+  total (like "945 B of 111 B") for very small saves.
+
+### Checked
+- Prepare USB in a VM: setup asks only for the language, edition, disk,
+  region and keyboard; NewGame+ lands on the new account's own desktop and
+  opens on After reset by itself, also without internet.
+- Restoring saves after the account name changed (tester → player): saves
+  go to the new user folder; read-only files keep their flag.
+
 ## [0.13.6] - 2026-12-12
 
 ### Fixed
@@ -464,7 +484,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.6...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.7...HEAD
+[0.13.7]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.6...v0.13.7
 [0.13.6]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.5...v0.13.6
 [0.13.5]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.3...v0.13.4

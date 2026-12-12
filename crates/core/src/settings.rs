@@ -1,7 +1,7 @@
 //! App settings: `ngplus-settings.toml` next to the exe (portable), falling
 //! back to `%LOCALAPPDATA%\NewGamePlus` when that folder isn't writable.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -65,15 +65,16 @@ impl Default for Settings {
 impl Settings {
     /// Where settings are read from and written to.
     pub fn path() -> PathBuf {
-        if let Some(exe) = crate::paths::exe_dir() {
-            let portable = exe.join(FILE_NAME);
-            if portable.is_file() || dir_is_writable(&exe) {
-                return portable;
-            }
-        }
-        crate::paths::local_data_dir()
-            .map(|d| d.join(FILE_NAME))
-            .unwrap_or_else(|_| PathBuf::from(FILE_NAME))
+        let exe = crate::paths::exe_dir();
+        let local = crate::paths::local_data_dir()
+            .ok()
+            .map(|d| d.join(FILE_NAME));
+        choose_path(
+            exe.as_deref(),
+            local.as_deref(),
+            &desktop_dirs(),
+            dir_is_writable,
+        )
     }
 
     /// Loads settings; a missing or broken file gives defaults.
@@ -158,6 +159,69 @@ impl Settings {
     }
 }
 
+/// Next to the exe (portable), unless the exe is on a desktop: there the
+/// file would show up as an icon, so it goes to `local` instead. Prepare USB
+/// puts the exe on the desktop; 0.13.4 to 0.13.6 left the file there, and it
+/// is moved once (never when `local` already exists).
+fn choose_path(
+    exe: Option<&Path>,
+    local: Option<&Path>,
+    desktops: &[PathBuf],
+    writable: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if let Some(exe) = exe {
+        let portable = exe.join(FILE_NAME);
+        if desktops.iter().any(|d| same_dir(d, exe)) {
+            if let Some(local) = local {
+                if portable.is_file() && !local.exists() && !move_file(&portable, local) {
+                    return portable;
+                }
+                return local.to_path_buf();
+            }
+        } else if portable.is_file() || writable(exe) {
+            return portable;
+        }
+    }
+    local
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(FILE_NAME))
+}
+
+/// This user's desktop (where Windows keeps it now) and the shared one.
+fn desktop_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from(crate::paths::expand_folder(
+        r"%USERPROFILE%\Desktop",
+    ))];
+    for var in ["USERPROFILE", "PUBLIC"] {
+        if let Some(base) = std::env::var_os(var) {
+            dirs.push(PathBuf::from(base).join("Desktop"));
+        }
+    }
+    dirs
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
+}
+
+fn move_file(from: &Path, to: &Path) -> bool {
+    if let Some(parent) = to.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let moved = std::fs::rename(from, to).is_ok()
+        || (std::fs::copy(from, to).is_ok() && std::fs::remove_file(from).is_ok());
+    if moved {
+        tracing::info!(from = %from.display(), to = %to.display(), "moved settings off the desktop");
+    }
+    moved
+}
+
 fn dir_is_writable(dir: &std::path::Path) -> bool {
     let probe = dir.join(".ngplus-write-test");
     let ok = std::fs::write(&probe, b"").is_ok();
@@ -174,6 +238,47 @@ mod tests {
         let s: Settings = toml::from_str(r"last_backup = 'D:\NewGamePlus'").unwrap();
         assert!(s.check_for_updates);
         assert_eq!(s.last_backup.as_deref(), Some(r"D:\NewGamePlus"));
+    }
+
+    #[test]
+    fn settings_stay_off_the_desktop() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = root.path().join("Desktop");
+        let usb = root.path().join("USB");
+        let local = root.path().join("Local").join(FILE_NAME);
+        std::fs::create_dir_all(&desktop).unwrap();
+        std::fs::create_dir_all(&usb).unwrap();
+        let desktops = vec![desktop.clone()];
+        let yes = |_: &Path| true;
+
+        // Anywhere else: portable, next to the exe.
+        assert_eq!(
+            choose_path(Some(&usb), Some(&local), &desktops, yes),
+            usb.join(FILE_NAME)
+        );
+        // On the desktop: the local data folder, even though it's writable.
+        let upper = PathBuf::from(desktop.to_string_lossy().to_uppercase() + "\\");
+        assert_eq!(
+            choose_path(Some(&upper), Some(&local), &desktops, yes),
+            local
+        );
+
+        // A file left there by 0.13.4-0.13.6 moves once, keeping its content.
+        std::fs::write(desktop.join(FILE_NAME), "last_backup = 'D:\\x'").unwrap();
+        assert_eq!(
+            choose_path(Some(&desktop), Some(&local), &desktops, yes),
+            local
+        );
+        assert!(!desktop.join(FILE_NAME).exists());
+        assert!(std::fs::read_to_string(&local).unwrap().contains("D:"));
+
+        // When both exist, the desktop copy is left alone.
+        std::fs::write(desktop.join(FILE_NAME), "other").unwrap();
+        assert_eq!(
+            choose_path(Some(&desktop), Some(&local), &desktops, yes),
+            local
+        );
+        assert!(desktop.join(FILE_NAME).exists());
     }
 
     #[test]

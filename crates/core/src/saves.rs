@@ -549,7 +549,9 @@ fn run_with_progress(
             std::thread::sleep(Duration::from_millis(500));
             match watch_dir {
                 Some(dir) if expected > 0 => {
-                    let now = dir_size(dir).saturating_sub(start);
+                    // Ludusavi's own mapping files count too; never show
+                    // more than the saves themselves.
+                    let now = dir_size(dir).saturating_sub(start).min(expected);
                     let fraction = (now as f32 / expected as f32).min(0.95);
                     ctx.progress(
                         0.1 + fraction * 0.85,
