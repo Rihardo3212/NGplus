@@ -62,7 +62,7 @@ pub struct SavedFolder {
 
 impl SavedFolder {
     pub fn target(&self) -> PathBuf {
-        PathBuf::from(crate::paths::expand_env(&self.path))
+        PathBuf::from(crate::paths::expand_folder(&self.path))
     }
 }
 
@@ -394,7 +394,7 @@ impl Step for FoldersBackup {
             }
             saved.push(SavedFolder {
                 name: spec.name.clone(),
-                path: crate::paths::contract_env(&root.to_string_lossy()),
+                path: spec.portable_path(),
                 dir,
                 files: scan.files.len(),
                 bytes: scan.bytes(),

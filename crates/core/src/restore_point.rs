@@ -49,12 +49,37 @@ pub fn create(description: &str) -> Result<Created> {
         desc = process::ps_quote(description)
     );
     let out = process::powershell(&script)?;
-    serde_json::from_str(out.stdout.trim()).map_err(|_| Error::Command {
+    let created: Created = serde_json::from_str(out.stdout.trim()).map_err(|_| Error::Command {
         program: "Checkpoint-Computer".into(),
         message: process::first_line(&out.stderr)
             .unwrap_or("could not create a restore point")
             .into(),
-    })
+    })?;
+    created.check(chrono::Local::now().naive_local())?;
+    Ok(created)
+}
+
+impl Created {
+    /// Fails unless there is a restore point to go back to: a new one, or
+    /// one from the last 24 hours (Windows skips making another then).
+    pub fn check(&self, now: chrono::NaiveDateTime) -> Result<()> {
+        if self.created && !self.latest.is_empty() {
+            return Ok(());
+        }
+        if self.latest.is_empty() {
+            return Err(Error::msg("Windows made no restore point"));
+        }
+        let recent = chrono::NaiveDateTime::parse_from_str(&self.latest, "%Y-%m-%d %H:%M")
+            .is_ok_and(|t| now.signed_duration_since(t) < chrono::Duration::hours(25));
+        if recent {
+            Ok(())
+        } else {
+            Err(Error::msg(format!(
+                "Windows made no new restore point (the newest is from {})",
+                self.latest
+            )))
+        }
+    }
 }
 
 /// First step of Debloat & Optimize. If it fails, the rest of the job is
@@ -131,5 +156,27 @@ mod tests {
         let parsed: Created =
             serde_json::from_str(r#"{"created":true,"latest":"2026-11-29 18:02"}"#).unwrap();
         assert!(parsed.created);
+    }
+
+    #[test]
+    fn job_stops_without_a_usable_restore_point() {
+        let now =
+            chrono::NaiveDateTime::parse_from_str("2026-11-30 12:00", "%Y-%m-%d %H:%M").unwrap();
+        let point = |created: bool, latest: &str| Created {
+            created,
+            latest: latest.into(),
+        };
+        assert!(point(true, "2026-11-30 11:59").check(now).is_ok());
+        assert!(
+            point(false, "2026-11-29 18:02").check(now).is_ok(),
+            "Windows' daily one"
+        );
+        assert!(point(false, "").check(now).is_err(), "none at all");
+        assert!(point(true, "").check(now).is_err());
+        assert!(
+            point(false, "2026-11-20 09:00").check(now).is_err(),
+            "too old"
+        );
+        assert!(point(false, "garbage").check(now).is_err());
     }
 }

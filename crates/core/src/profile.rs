@@ -92,9 +92,17 @@ pub struct FolderSpec {
 }
 
 impl FolderSpec {
-    /// The path with environment variables expanded for this user.
+    /// The path for this user: variables expanded, and Documents, Pictures
+    /// and the like where Windows keeps them now (OneDrive, another drive).
     pub fn expanded_path(&self) -> PathBuf {
-        PathBuf::from(crate::paths::expand_env(&self.path))
+        PathBuf::from(crate::paths::expand_folder(&self.path))
+    }
+
+    /// The path to record in the backup: variables expanded and contracted
+    /// again, but not followed into OneDrive, so restoring puts it in the
+    /// new PC's own Documents (wherever that is).
+    pub fn portable_path(&self) -> String {
+        crate::paths::contract_env(&crate::paths::expand_env(&self.path))
     }
 }
 

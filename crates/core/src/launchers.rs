@@ -346,16 +346,31 @@ fn epic_items(paths: &EpicPaths) -> Vec<(PathBuf, EpicItem)> {
                 .is_some_and(|x| x.eq_ignore_ascii_case("item"))
         })
         .filter_map(|p| {
-            let item: EpicItem = serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok()?;
+            let item: EpicItem = serde_json::from_value(read_epic_json(&p).ok()??).ok()?;
             (!item.incomplete && !item.app_name.is_empty()).then_some((p, item))
         })
         .collect()
 }
 
+/// Reads a JSON file Epic wrote. `Ok(None)` when it doesn't exist; an error
+/// when it exists but can't be read or parsed, so callers never overwrite a
+/// file they didn't understand. Epic sometimes writes a UTF-8 BOM.
+fn read_epic_json(path: &Path) -> Result<Option<serde_json::Value>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(Error::io("could not read", path, e)),
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    serde_json::from_str(text)
+        .map(Some)
+        .map_err(|e| Error::parse(path.display(), e.to_string()))
+}
+
 fn installed_list(paths: &EpicPaths) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(paths.installed_dat())
+    read_epic_json(&paths.installed_dat())
         .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .flatten()
         .and_then(|v| {
             v.get("InstallationList")
                 .and_then(|l| l.as_array())
@@ -861,11 +876,29 @@ impl LaunchersRestore {
         out
     }
 
-    fn relink(&self, games: &[EpicGame], ctx: &StepContext) -> Result<EpicJournal> {
+    /// Adds what it changed to `journal` as it goes, so a failure halfway
+    /// still leaves an undo record of the part that was done.
+    fn relink(
+        &self,
+        games: &[EpicGame],
+        journal: &mut EpicJournal,
+        ctx: &StepContext,
+    ) -> Result<()> {
         let Some(paths) = &self.epic else {
             return Err(Error::msg("%ProgramData% is not set"));
         };
-        let mut journal = EpicJournal::default();
+        // Read Epic's list before touching anything: if it can't be read,
+        // nothing is changed.
+        let dat = paths.installed_dat();
+        let mut doc =
+            read_epic_json(&dat)?.unwrap_or_else(|| serde_json::json!({ "InstallationList": [] }));
+        if doc
+            .get("InstallationList")
+            .and_then(|l| l.as_array())
+            .is_none()
+        {
+            return Err(Error::parse(dat.display(), "no InstallationList"));
+        }
         let manifests = paths.manifests();
         crate::error::create_dir_all(&manifests)?;
         for g in games {
@@ -898,17 +931,13 @@ impl LaunchersRestore {
             journal.added_manifests.push(target);
         }
 
-        let dat = paths.installed_dat();
-        let mut doc: serde_json::Value = std::fs::read_to_string(&dat)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_else(|| serde_json::json!({ "InstallationList": [] }));
         let Some(list) = doc
             .get_mut("InstallationList")
             .and_then(|l| l.as_array_mut())
         else {
             return Err(Error::parse(dat.display(), "no InstallationList"));
         };
+        let mut added = Vec::new();
         for g in games {
             let Ok(mut entry) = serde_json::from_str::<serde_json::Value>(&g.installed_entry)
             else {
@@ -924,13 +953,14 @@ impl LaunchersRestore {
                 continue;
             }
             list.push(entry);
-            journal.added_entries.push(g.app_name.clone());
+            added.push(g.app_name.clone());
         }
-        if !journal.added_entries.is_empty() {
+        if !added.is_empty() {
             let text = serde_json::to_string_pretty(&doc).map_err(|e| Error::msg(e.to_string()))?;
             crate::error::write_string(&dat, &text)?;
+            journal.added_entries.extend(added);
         }
-        Ok(journal)
+        Ok(())
     }
 }
 
@@ -1019,21 +1049,22 @@ impl Step for LaunchersRestore {
                 );
                 fallback = to_relink;
             } else {
-                match self.relink(&to_relink, ctx) {
-                    Ok(journal) => {
-                        done = journal.added_manifests.len();
-                        if let Some(path) = &self.journal_path {
-                            let mut all = EpicJournal::load(path);
-                            all.added_manifests.extend(journal.added_manifests);
-                            all.added_entries.extend(journal.added_entries);
-                            crate::error::write_toml(path, &all)?;
-                        }
-                    }
-                    Err(e) => {
-                        ctx.log(format!("Epic re-link failed: {e}"));
-                        warnings.push(format!("Epic games were not re-linked: {e}"));
-                        fallback = to_relink;
-                    }
+                let mut journal = EpicJournal::default();
+                let result = self.relink(&to_relink, &mut journal, ctx);
+                done = journal.added_manifests.len();
+                // Save the undo record first, also after a failure halfway.
+                if !journal.is_empty()
+                    && let Some(path) = &self.journal_path
+                {
+                    let mut all = EpicJournal::load(path);
+                    all.added_manifests.extend(journal.added_manifests);
+                    all.added_entries.extend(journal.added_entries);
+                    crate::error::write_toml(path, &all)?;
+                }
+                if let Err(e) = result {
+                    ctx.log(format!("Epic re-link failed: {e}"));
+                    warnings.push(format!("Epic games were not re-linked: {e}"));
+                    fallback = to_relink;
                 }
             }
         }
@@ -1054,6 +1085,7 @@ impl Step for LaunchersRestore {
 pub struct LaunchersUndo {
     epic: Option<EpicPaths>,
     journal_path: PathBuf,
+    is_epic_running: fn() -> bool,
 }
 
 impl LaunchersUndo {
@@ -1061,6 +1093,7 @@ impl LaunchersUndo {
         Ok(LaunchersUndo {
             epic: EpicPaths::system(),
             journal_path: EpicJournal::default_path()?,
+            is_epic_running: epic_running,
         })
     }
 
@@ -1068,6 +1101,7 @@ impl LaunchersUndo {
         LaunchersUndo {
             epic: Some(epic),
             journal_path,
+            is_epic_running: || false,
         }
     }
 }
@@ -1109,6 +1143,11 @@ impl Step for LaunchersUndo {
 
     fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
         let journal = EpicJournal::load(&self.journal_path);
+        if !journal.is_empty() && (self.is_epic_running)() {
+            return Err(Error::msg(
+                "Close the Epic Games Launcher first, then undo again.",
+            ));
+        }
         for p in &journal.added_manifests {
             if p.is_file() {
                 std::fs::remove_file(p).map_err(|e| Error::io("could not remove", p, e))?;
@@ -1119,8 +1158,7 @@ impl Step for LaunchersUndo {
             && !journal.added_entries.is_empty()
         {
             let dat = paths.installed_dat();
-            if let Ok(text) = std::fs::read_to_string(&dat)
-                && let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&text)
+            if let Some(mut doc) = read_epic_json(&dat)?
                 && let Some(list) = doc
                     .get_mut("InstallationList")
                     .and_then(|l| l.as_array_mut())
@@ -1323,6 +1361,56 @@ mod tests {
         assert_eq!(names, ["Other"], "the user's own entries stay");
         assert!(!journal.exists());
         assert!(game.is_dir(), "game files are never touched");
+    }
+
+    /// Sets up a backup with one Epic game and a fresh PC whose
+    /// `LauncherInstalled.dat` holds `dat`.
+    fn epic_restore_with_dat(dir: &Path, dat: &[u8]) -> (EpicPaths, PathBuf, LaunchersRestore) {
+        let game = dir.join("Games").join("Example");
+        std::fs::create_dir_all(&game).unwrap();
+        let old_pc = epic_pc(&dir.join("old"), &game);
+        let backup = BackupDir::new(dir.join("backup"));
+        ctx_run(&mut LaunchersBackup::with(
+            backup.clone(),
+            None,
+            Some(old_pc),
+            vec![],
+        ));
+        let new_pc = EpicPaths {
+            root: dir.join("new"),
+        };
+        std::fs::create_dir_all(new_pc.installed_dat().parent().unwrap()).unwrap();
+        std::fs::write(new_pc.installed_dat(), dat).unwrap();
+        let journal = dir.join("journal.toml");
+        let restore = LaunchersRestore::with(backup, new_pc.clone(), journal.clone()).unwrap();
+        (new_pc, journal, restore)
+    }
+
+    #[test]
+    fn epic_list_with_a_bom_keeps_its_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let dat = "\u{feff}{\"InstallationList\":[{\"AppName\":\"Other\",\"InstallLocation\":\"X:\\\\Other\"}]}";
+        let (new_pc, _, mut restore) = epic_restore_with_dat(dir.path(), dat.as_bytes());
+        restore.preview().unwrap();
+        ctx_run(&mut restore);
+        let names: Vec<String> = installed_list(&new_pc)
+            .iter()
+            .map(|e| entry_app_name(e).to_string())
+            .collect();
+        assert_eq!(names, ["Other", "ExampleApp"]);
+    }
+
+    #[test]
+    fn unreadable_epic_list_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = b"{\"InstallationList\":[{\"AppName\":\"Other\"";
+        let (new_pc, journal, mut restore) = epic_restore_with_dat(dir.path(), broken);
+        restore.preview().unwrap();
+        let report = ctx_run(&mut restore);
+        assert!(!report.warnings.is_empty());
+        assert_eq!(std::fs::read(new_pc.installed_dat()).unwrap(), broken);
+        assert!(!new_pc.manifests().join("ABC.item").exists());
+        assert!(!journal.exists());
     }
 
     #[test]

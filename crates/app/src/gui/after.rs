@@ -301,7 +301,17 @@ fn pick(ui: &AppWindow, index: usize) {
         .updated_at()
         .map(|w| format!(" · backed up {}", ago(w)))
         .unwrap_or_default();
-    state.set_source(format!("From {}{when}", found.dir.root().display()).into());
+    // A fresh Windows has no profile picked yet: use the backup's.
+    let (profile, from_backup) = Settings::load().restore_profile(&found.dir);
+    let profile_note = if from_backup {
+        format!(" · {} profile from the backup", profile.name)
+    } else {
+        String::new()
+    };
+    let preset = ngplus_core::optimize::profile_preset(&profile.optimize);
+    with(|s| s.profile = profile);
+    state.set_preset_index(preset_index(preset));
+    state.set_source(format!("From {}{when}{profile_note}", found.dir.root().display()).into());
     let saved = ngplus_core::apps::read_saved(&found.dir).map_err(|e| e.to_string());
     with(|s| {
         s.app_checked = match &saved {

@@ -314,8 +314,61 @@ pub fn parse_catalog(text: &str) -> Result<Vec<Tweak>> {
         if let Some(problem) = problem {
             return Err(Error::parse("tweaks.toml", format!("{} {problem}", t.id)));
         }
+        if let Some(what) = never_do(t) {
+            return Err(Error::parse(
+                "tweaks.toml",
+                format!("{} touches {what}, which NewGame+ never changes", t.id),
+            ));
+        }
     }
     Ok(catalog.tweak)
+}
+
+/// Registry key/value fragments from the "Never do" list (PLAN.md 5.5):
+/// Windows Update, Defender, UAC, the page file and CPU mitigations.
+const NEVER_DO_REGISTRY: &[&str] = &[
+    "windowsupdate",
+    "windows defender",
+    "microsoft defender",
+    "windows advanced threat protection",
+    "enablelua",
+    "consentpromptbehavior",
+    "pagingfiles",
+    "featuresettingsoverride",
+];
+
+/// Services from the "Never do" list: Windows Update and Defender.
+const NEVER_DO_SERVICES: &[&str] = &[
+    "wuauserv",
+    "usosvc",
+    "waasmedicsvc",
+    "bits",
+    "windefend",
+    "wdnissvc",
+    "sense",
+    "securityhealthservice",
+    "mpssvc",
+];
+
+/// What a tweak touches from the "Never do" list, if anything. Checked for
+/// every catalog, including a `tweaks.toml` placed next to the exe.
+fn never_do(t: &Tweak) -> Option<String> {
+    for v in &t.values {
+        let key = v.key.to_lowercase();
+        let name = v.name.to_lowercase();
+        if let Some(f) = NEVER_DO_REGISTRY
+            .iter()
+            .find(|f| key.contains(*f) || name.contains(*f))
+        {
+            return Some(format!("{} ({f})", v.key));
+        }
+    }
+    if let Some(s) = &t.service
+        && NEVER_DO_SERVICES.contains(&s.name.to_lowercase().as_str())
+    {
+        return Some(format!("the {} service", s.name));
+    }
+    None
 }
 
 /// The catalog: `tweaks.toml` next to `ngplus.exe` if there is a valid one,
@@ -1177,6 +1230,61 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn catalogs_touching_the_never_do_list_are_rejected() {
+        let registry = |key: &str, name: &str| {
+            format!(
+                r#"
+[[tweak]]
+id = "bad"
+name = "Bad"
+description = ""
+category = "x"
+verified = "test"
+[[tweak.values]]
+hive = "HKLM"
+key = '{key}'
+name = "{name}"
+on = 1
+"#
+            )
+        };
+        for (key, name) in [
+            (
+                r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU",
+                "NoAutoUpdate",
+            ),
+            (
+                r"SOFTWARE\Policies\Microsoft\Windows Defender",
+                "DisableAntiSpyware",
+            ),
+            (
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+                "EnableLUA",
+            ),
+            (
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
+                "FeatureSettingsOverride",
+            ),
+        ] {
+            assert!(
+                parse_catalog(&registry(key, name)).is_err(),
+                "{key}\\{name}"
+            );
+        }
+        let service = r#"
+[[tweak]]
+id = "bad"
+name = "Bad"
+description = ""
+category = "x"
+kind = "service"
+verified = "test"
+service = { name = "WinDefend", start = "disabled" }
+"#;
+        assert!(parse_catalog(service).is_err());
     }
 
     #[test]

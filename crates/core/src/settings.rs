@@ -136,6 +136,26 @@ impl Settings {
         }
         crate::profile::Profile::built_in_default()
     }
+
+    /// The profile for restoring `backup`: one picked on this PC wins;
+    /// otherwise the profile the backup was made with (a fresh Windows has
+    /// no settings yet), otherwise the built-in default. The flag is true
+    /// when the backup's profile is used.
+    pub fn restore_profile(
+        &self,
+        backup: &crate::backup_dir::BackupDir,
+    ) -> (crate::profile::Profile, bool) {
+        if self.profile_path.is_none() && self.profile_builtin.is_none() {
+            match crate::profile::Profile::load(&backup.profile()) {
+                Ok(p) => return (p, true),
+                Err(e) if backup.profile().exists() => {
+                    tracing::warn!(%e, "backup's profile unreadable, using default")
+                }
+                Err(_) => {}
+            }
+        }
+        (self.load_profile(), false)
+    }
 }
 
 fn dir_is_writable(dir: &std::path::Path) -> bool {
@@ -165,5 +185,35 @@ mod tests {
         assert!(!s.wants_prereleases());
         s.include_prereleases = Some(true);
         assert!(s.wants_prereleases());
+    }
+
+    #[test]
+    fn restore_uses_the_backups_profile_on_a_fresh_pc() {
+        use crate::backup_dir::BackupDir;
+        use crate::profile::{BUILT_IN, Profile};
+        let dir = tempfile::tempdir().unwrap();
+        let backup = BackupDir::new(dir.path());
+        let gaming = Profile::from_toml(BUILT_IN[1].1).unwrap();
+        assert_ne!(gaming.name, Profile::built_in_default().name);
+
+        // No profile.toml in the backup: the default.
+        let fresh = Settings::default();
+        let (p, from_backup) = fresh.restore_profile(&backup);
+        assert_eq!(p.name, Profile::built_in_default().name);
+        assert!(!from_backup);
+
+        gaming.save(&backup.profile()).unwrap();
+        let (p, from_backup) = fresh.restore_profile(&backup);
+        assert_eq!(p.name, gaming.name);
+        assert!(from_backup);
+
+        // A profile picked on this PC wins.
+        let picked = Settings {
+            profile_builtin: Some("default".into()),
+            ..Settings::default()
+        };
+        let (p, from_backup) = picked.restore_profile(&backup);
+        assert_eq!(p.name, Profile::built_in_default().name);
+        assert!(!from_backup);
     }
 }

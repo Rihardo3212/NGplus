@@ -339,8 +339,18 @@ fn ludusavi_command(
     saves_dir: &Path,
     preview: bool,
 ) -> std::process::Command {
+    ludusavi_command_with(exe, mode, saves_dir, preview, config_dir())
+}
+
+fn ludusavi_command_with(
+    exe: &Path,
+    mode: Mode,
+    saves_dir: &Path,
+    preview: bool,
+    config: Option<PathBuf>,
+) -> std::process::Command {
     let mut cmd = process::command(&exe.to_string_lossy());
-    if let Some(dir) = config_dir() {
+    if let Some(dir) = config {
         cmd.arg("--config").arg(dir);
     }
     // Don't fail when offline (right after a reset); use the cached manifest.
@@ -368,6 +378,126 @@ fn ludusavi_command(
         ]);
     }
     cmd
+}
+
+// ---------------------------------------------------------------------------
+// A different Windows user folder after the reset
+//
+// Ludusavi keeps the literal paths it backed up (`C:/Users/Old/...`) and
+// restores to them unless its config has a redirect; it has no command-line
+// option for one. So when the user folder changed (a Microsoft account
+// folder `alexo` before, a local account `Alex` now), restoring uses a copy
+// of the Ludusavi settings with one restore redirect added. The user's own
+// Ludusavi settings are never changed.
+
+/// The user folder the backup was made from, like `C:/Users/Alex`: from the
+/// manifest, or for older backups from the paths in Ludusavi's mapping files.
+fn backed_up_user_folder(backup: &BackupDir) -> Option<String> {
+    if let Some(home) = backup.read_manifest().ok().and_then(|m| m.user_folder) {
+        return Some(home);
+    }
+    let dirs = std::fs::read_dir(backup.saves_dir()).ok()?;
+    dirs.filter_map(|e| e.ok())
+        .filter_map(|e| std::fs::read_to_string(e.path().join("mapping.yaml")).ok())
+        .find_map(|text| user_folder_in_mapping(&text))
+}
+
+/// The first `X:/Users/<name>` in a Ludusavi `mapping.yaml`.
+fn user_folder_in_mapping(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let path = line.trim().trim_start_matches('"');
+        let bytes = path.as_bytes();
+        if bytes.len() < 10 || !bytes[0].is_ascii_alphabetic() || &path[1..3] != ":/" {
+            return None;
+        }
+        let after = path.get(3..)?;
+        if !after.get(..6)?.eq_ignore_ascii_case("Users/") {
+            return None;
+        }
+        let name_end = after[6..].find(['/', '"'])? + 6;
+        let name = &after[6..name_end];
+        (!name.is_empty()).then(|| path[..3 + name_end].to_string())
+    })
+}
+
+/// `(old, new)` user folders when saves need moving, else `None`.
+fn user_folder_redirect(backup: &BackupDir) -> Option<(String, String)> {
+    let old = backed_up_user_folder(backup)?;
+    let new = std::env::var("USERPROFILE").ok()?.replace('\\', "/");
+    (!new.is_empty() && !old.eq_ignore_ascii_case(&new)).then_some((old, new))
+}
+
+/// Ludusavi's `config.yaml` text with a restore redirect from `source` to
+/// `target` added as the first redirect.
+fn add_restore_redirect(config: &str, source: &str, target: &str) -> String {
+    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+    let entry = |indent: &str| {
+        format!(
+            "{indent}- kind: restore\n{indent}  source: {}\n{indent}  target: {}\n",
+            quote(source),
+            quote(target)
+        )
+    };
+    let lines: Vec<&str> = config.lines().collect();
+    let mut out = String::with_capacity(config.len() + 128);
+    let mut done = false;
+    for (i, line) in lines.iter().enumerate() {
+        if !done && line.trim_end() == "redirects: []" {
+            out.push_str("redirects:\n");
+            out.push_str(&entry("  "));
+            done = true;
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+        if !done && line.trim_end() == "redirects:" {
+            // Match the indentation of the list that follows.
+            let next = lines.get(i + 1).copied().unwrap_or("");
+            let indent = next
+                .find("- ")
+                .filter(|&n| next[..n].chars().all(|c| c == ' '))
+                .map_or("  ", |n| &next[..n]);
+            out.push_str(&entry(indent));
+            done = true;
+        }
+    }
+    if !done {
+        out.push_str("redirects:\n");
+        out.push_str(&entry("  "));
+    }
+    out
+}
+
+/// A Ludusavi settings folder for this restore with the redirect added,
+/// made fresh in NewGame+'s data folder from the settings Ludusavi uses.
+fn redirect_config_dir(source: &str, target: &str) -> Result<PathBuf> {
+    let from = config_dir()
+        .or_else(|| std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ludusavi")));
+    let dir = crate::paths::local_data_dir()
+        .map_err(|e| Error::msg(e.to_string()))?
+        .join("ludusavi-restore");
+    make_redirect_config(from.as_deref(), &dir, source, target)?;
+    Ok(dir)
+}
+
+fn make_redirect_config(from: Option<&Path>, dir: &Path, source: &str, target: &str) -> Result<()> {
+    crate::error::create_dir_all(dir)?;
+    let mut config = String::new();
+    if let Some(from) = from {
+        // The game list too, so restoring works offline right after a reset.
+        for name in ["manifest.yaml", "cache.yaml"] {
+            let file = from.join(name);
+            if file.is_file() {
+                std::fs::copy(&file, dir.join(name))
+                    .map_err(|e| Error::io("could not copy", &file, e))?;
+            }
+        }
+        config = std::fs::read_to_string(from.join("config.yaml")).unwrap_or_default();
+    }
+    crate::error::write_string(
+        dir.join("config.yaml"),
+        &add_restore_redirect(&config, source, target),
+    )
 }
 
 fn run_ludusavi(cmd: std::process::Command, cancel: &AtomicBool) -> Result<SavesScan> {
@@ -680,16 +810,34 @@ pub struct SavesRestore {
     backup: BackupDir,
     exe: Option<PathBuf>,
     scan: Option<SavesScan>,
+    /// `(old, new)` user folders when the user name changed.
+    redirect: Option<(String, String)>,
 }
 
 impl SavesRestore {
     pub fn new(backup: BackupDir) -> Self {
         let exe = find_ludusavi(Some(&backup));
+        let redirect = user_folder_redirect(&backup);
         SavesRestore {
             backup,
             exe,
             scan: None,
+            redirect,
         }
+    }
+
+    fn command(&self, exe: &Path, preview: bool) -> Result<std::process::Command> {
+        let config = match &self.redirect {
+            Some((old, new)) => Some(redirect_config_dir(old, new)?),
+            None => config_dir(),
+        };
+        Ok(ludusavi_command_with(
+            exe,
+            Mode::Restore,
+            &self.backup.saves_dir(),
+            preview,
+            config,
+        ))
     }
 
     /// Whether the backup holds game saves.
@@ -714,11 +862,22 @@ impl Step for SavesRestore {
             });
         };
         if self.scan.is_none() {
-            let cmd = ludusavi_command(&exe, Mode::Restore, &self.backup.saves_dir(), true);
+            let cmd = self.command(&exe, true)?;
             self.scan = Some(run_ludusavi(cmd, &AtomicBool::new(false))?);
         }
         let scan = self.scan.as_ref().expect("just set");
         let mut items = Vec::new();
+        if let Some((old, new)) = &self.redirect {
+            items.push(PreviewItem::new(
+                ItemKind::Info,
+                "New user folder",
+                format!(
+                    "saves from {} go to {}",
+                    old.replace('/', "\\"),
+                    new.replace('/', "\\")
+                ),
+            ));
+        }
         let (mut add, mut replace, mut same) = (0, 0, 0);
         for g in scan.active() {
             match g.change {
@@ -779,7 +938,10 @@ impl Step for SavesRestore {
             "ludusavi restore ← {}",
             self.backup.saves_dir().display()
         ));
-        let cmd = ludusavi_command(&exe, Mode::Restore, &self.backup.saves_dir(), false);
+        if let Some((old, new)) = &self.redirect {
+            ctx.log(format!("saves from {old} go to {new} (new user folder)"));
+        }
+        let cmd = self.command(&exe, false)?;
         let result = run_with_progress(cmd, ctx, None, 0, "Restoring")?;
         ctx.log(format!("restored {}", plural(result.count(), "game")));
         ctx.progress(1.0, "Done");
@@ -806,6 +968,97 @@ mod tests {
 
     // Shape of real `ludusavi backup --preview --api` output (v0.31), with
     // made-up games. Fields with default values are left out, as Ludusavi does.
+    #[test]
+    fn user_folder_is_found_in_mapping_files() {
+        let mapping = "name: TestGame\ndrives:\n  drive-C: \"C:\"\nbackups:\n  - name: \".\"\n    files:\n      \"C:/Users/OldName/AppData/Local/G/save.txt\":\n        size: 5\n";
+        assert_eq!(
+            user_folder_in_mapping(mapping).as_deref(),
+            Some("C:/Users/OldName")
+        );
+        assert_eq!(user_folder_in_mapping("\"D:/Games/x/save\":"), None);
+        assert_eq!(user_folder_in_mapping("\"C:/Users/\":"), None);
+    }
+
+    #[test]
+    fn redirect_is_added_to_any_config_shape() {
+        let entry = "- kind: restore\n  source: \"C:/Users/Old\"\n  target: \"C:/Users/New\"\n";
+        let indented = |n: usize| {
+            entry
+                .lines()
+                .map(|l| format!("{}{l}\n", " ".repeat(n)))
+                .collect::<String>()
+        };
+        // Empty list, as Ludusavi writes it.
+        let out = add_restore_redirect(
+            "roots: []\nredirects: []\nbackup:\n  path: x\n",
+            "C:/Users/Old",
+            "C:/Users/New",
+        );
+        assert_eq!(
+            out,
+            format!("roots: []\nredirects:\n{}backup:\n  path: x\n", indented(2))
+        );
+        // Existing list without indentation keeps that style.
+        let out = add_restore_redirect(
+            "redirects:\n- kind: backup\n  source: a\n  target: b\n",
+            "C:/Users/Old",
+            "C:/Users/New",
+        );
+        assert_eq!(
+            out,
+            format!(
+                "redirects:\n{}- kind: backup\n  source: a\n  target: b\n",
+                indented(0)
+            )
+        );
+        // No config at all.
+        assert_eq!(
+            add_restore_redirect("", "C:/Users/Old", "C:/Users/New"),
+            format!("redirects:\n{}", indented(2))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ludusavi_restores_into_the_new_user_folder() {
+        // Read-only: a restore *preview* of a made-up backup in a temp folder.
+        let Some(exe) = find_ludusavi(None) else {
+            eprintln!("ludusavi not installed; skipped");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("saves").join("NgTestGame");
+        let file = game.join(r"drive-C\Users\NgOldName\AppData\Local\NgTestGame\save.txt");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "hello").unwrap();
+        std::fs::write(
+            game.join("mapping.yaml"),
+            "name: NgTestGame\ndrives:\n  drive-C: \"C:\"\nbackups:\n  - name: \".\"\n    when: \"2026-12-01T10:00:00Z\"\n    files:\n      \"C:/Users/NgOldName/AppData/Local/NgTestGame/save.txt\":\n        hash: aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d\n        size: 5\n    children: []\n",
+        )
+        .unwrap();
+        let backup = BackupDir::new(dir.path());
+        assert_eq!(
+            backed_up_user_folder(&backup).as_deref(),
+            Some("C:/Users/NgOldName")
+        );
+        let cfg = dir.path().join("cfg");
+        make_redirect_config(
+            config_dir().as_deref(),
+            &cfg,
+            "C:/Users/NgOldName",
+            "C:/Users/NgNewName",
+        )
+        .unwrap();
+        let cmd = ludusavi_command_with(&exe, Mode::Restore, &backup.saves_dir(), true, Some(cfg));
+        let out = process::run(cmd).unwrap();
+        assert!(
+            out.stdout
+                .contains("C:/Users/NgNewName/AppData/Local/NgTestGame/save.txt"),
+            "{}",
+            out.stdout
+        );
+    }
+
     const BACKUP_PREVIEW: &str = r#"{
       "overall": {"totalGames": 3, "totalBytes": 3500, "processedGames": 3, "processedBytes": 3500,
                   "changedGames": {"new": 3, "different": 0, "same": 0}},

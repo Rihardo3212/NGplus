@@ -101,24 +101,82 @@ pub fn expand_with(input: &str, lookup: impl Fn(&str) -> Option<String>) -> Stri
     out
 }
 
+/// User folders Windows can move (OneDrive folder backup, or the folder's
+/// Location tab): default name under the user folder, and its value under
+/// `User Shell Folders`.
+const KNOWN_FOLDERS: &[(&str, &str)] = &[
+    ("Desktop", "Desktop"),
+    ("Documents", "Personal"),
+    ("Pictures", "My Pictures"),
+    ("Music", "My Music"),
+    ("Videos", "My Video"),
+    ("Downloads", "{374DE290-123F-4565-9164-39C4925E467B}"),
+];
+
+const USER_SHELL_FOLDERS: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+
+/// Like [`expand_env`], and a user folder such as `%USERPROFILE%\Documents`
+/// goes where Windows really keeps it now, e.g. `...\OneDrive\Documents`
+/// when OneDrive backs it up, or `D:\Documents` when it was moved.
+pub fn expand_folder(input: &str) -> String {
+    use crate::registry::{Hive, RegData, Registry, WinRegistry};
+    let expanded = expand_env(input);
+    let home = std::env::var("USERPROFILE").ok();
+    resolve_known_folder(&expanded, home.as_deref(), |value| {
+        match WinRegistry.get(Hive::CurrentUser, USER_SHELL_FOLDERS, value) {
+            Ok(Some(RegData::String(s))) if !s.trim().is_empty() => Some(expand_env(&s)),
+            _ => None,
+        }
+    })
+}
+
+/// [`expand_folder`]'s second half with a custom lookup (used by tests).
+pub fn resolve_known_folder(
+    path: &str,
+    home: Option<&str>,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> String {
+    let Some(rest) = home.and_then(|h| strip_dir_prefix(path, h)) else {
+        return path.to_string();
+    };
+    let rest = rest.trim_start_matches(['\\', '/']);
+    let (first, tail) = match rest.find(['\\', '/']) {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    KNOWN_FOLDERS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(first))
+        .and_then(|(_, value)| lookup(value))
+        .map(|real| format!("{}{tail}", real.trim_end_matches(['\\', '/'])))
+        .unwrap_or_else(|| path.to_string())
+}
+
 /// Turns an absolute path back into `%VAR%` form where possible, so a profile
 /// written on one PC works for any user name.
 pub fn contract_env(path: &str) -> String {
     let vars = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"];
     for var in vars {
         if let Ok(value) = std::env::var(var)
-            && !value.is_empty()
-            && path.len() >= value.len()
-            && path[..value.len()].eq_ignore_ascii_case(&value)
-            && path[value.len()..]
-                .chars()
-                .next()
-                .is_none_or(|c| c == '\\' || c == '/')
+            && let Some(rest) = strip_dir_prefix(path, &value)
         {
-            return format!("%{var}%{}", &path[value.len()..]);
+            return format!("%{var}%{rest}");
         }
     }
     path.to_string()
+}
+
+/// `path` without the folder `prefix` (case-insensitive), when `path` is that
+/// folder or inside it. Safe for non-ASCII names.
+fn strip_dir_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.is_empty() {
+        return None;
+    }
+    let head = path.get(..prefix.len())?;
+    let rest = &path[prefix.len()..];
+    (head.eq_ignore_ascii_case(prefix) && rest.chars().next().is_none_or(|c| c == '\\' || c == '/'))
+        .then_some(rest)
 }
 
 /// Human-readable byte size: "3.4 GB", "512 KB".
@@ -142,6 +200,57 @@ pub fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_folders_follow_onedrive_and_moves() {
+        let home = Some(r"C:\Users\Alex");
+        let onedrive = |v: &str| match v {
+            "Personal" => Some(r"C:\Users\Alex\OneDrive\Documents".to_string()),
+            "My Pictures" => Some(r"D:\Pics\".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            resolve_known_folder(r"C:\Users\Alex\Documents", home, onedrive),
+            r"C:\Users\Alex\OneDrive\Documents"
+        );
+        assert_eq!(
+            resolve_known_folder(r"c:\users\alex\documents\My Games", home, onedrive),
+            r"C:\Users\Alex\OneDrive\Documents\My Games"
+        );
+        assert_eq!(
+            resolve_known_folder(r"C:\Users\Alex\Pictures", home, onedrive),
+            r"D:\Pics"
+        );
+        // Not moved, not a known folder, or somewhere else: unchanged.
+        for same in [
+            r"C:\Users\Alex\Music",
+            r"C:\Users\Alex\Projects",
+            r"C:\Users\Alex",
+            r"E:\Documents",
+            r"C:\Users\Alexander\Documents",
+        ] {
+            assert_eq!(resolve_known_folder(same, home, onedrive), same);
+        }
+        assert_eq!(
+            resolve_known_folder(r"C:\Users\Alex\Documents", None, onedrive),
+            r"C:\Users\Alex\Documents"
+        );
+    }
+
+    #[test]
+    fn strip_dir_prefix_handles_non_ascii_and_folder_edges() {
+        let home = r"C:\Users\Anna";
+        assert_eq!(
+            strip_dir_prefix(r"c:\users\anna\Docs", home),
+            Some(r"\Docs")
+        );
+        assert_eq!(strip_dir_prefix(home, home), Some(""));
+        assert_eq!(strip_dir_prefix(r"C:\Users\Annabel", home), None);
+        // "Ann" + 'ä' puts a char boundary in the middle of the prefix length.
+        assert_eq!(strip_dir_prefix(r"C:\Users\Annä\Docs", home), None);
+        assert_eq!(strip_dir_prefix(r"C:\Us", home), None);
+        assert_eq!(strip_dir_prefix(r"C:\x", ""), None);
+    }
 
     #[test]
     fn data_dir_is_under_local_app_data() {

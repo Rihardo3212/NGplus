@@ -158,12 +158,27 @@ pub fn check_account_name(name: &str) -> std::result::Result<String, String> {
     if name.chars().all(|c| c == '.' || c == ' ') {
         return Err("The account name needs a letter or number.".into());
     }
-    if RESERVED_NAMES.contains(&name.to_lowercase().as_str()) {
+    if name.ends_with('.') {
+        return Err("The account name can't end with a period.".into());
+    }
+    let lower = name.to_lowercase();
+    if RESERVED_NAMES.contains(&lower.as_str()) || is_dos_device_name(&lower) {
         return Err(format!(
             "\"{name}\" is reserved by Windows; pick another name."
         ));
     }
     Ok(name.to_string())
+}
+
+/// CON, PRN, AUX, NUL, COM1-9 and LPT1-9 can't be folder names, so Windows
+/// can't make a user folder for them.
+fn is_dos_device_name(lower: &str) -> bool {
+    matches!(lower, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|p| {
+            lower
+                .strip_prefix(p)
+                .is_some_and(|n| n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9'))
+        })
 }
 
 /// The current Windows user name, when it would also work as the new
@@ -518,6 +533,10 @@ mod tests {
         // The copy command and the answer file agree on the folder name.
         assert!(text.contains(&format!("{SETUP_DIR}\\ngplus.exe")));
         assert!(text.contains("--open after-reset"));
+        // The exe ends up on the user's own desktop, where it can replace
+        // itself when updating (the Public desktop needs admin rights).
+        assert!(!text.contains("%PUBLIC%"));
+        assert!(text.contains(r#""%USERPROFILE%\Desktop\NewGame+.exe""#));
         // Explorer waits for RunOnce entries before the desktop counts as
         // ready; NewGame+ stays open, so it must be started, not run.
         assert!(text.contains(r#"/d "cmd.exe /c start \"\" "#));
@@ -528,7 +547,15 @@ mod tests {
         assert_eq!(check_account_name("  Alex ").unwrap(), "Alex");
         assert_eq!(check_account_name("Gamer & Co").unwrap(), "Gamer & Co");
         assert!(check_account_name("ÄŗņēŠ").is_ok());
+        assert!(check_account_name("Com10").is_ok());
+        assert!(check_account_name("Lpt").is_ok());
+        assert!(check_account_name("A.lex").is_ok());
         for bad in [
+            "Alex.",
+            "CON",
+            "nul",
+            "Com1",
+            "LPT9",
             "",
             "   ",
             "...",

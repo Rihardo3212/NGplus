@@ -112,6 +112,10 @@ pub struct Manifest {
     pub folders: Vec<String>,
     pub folders_bytes: Option<u64>,
     pub settings: Option<usize>,
+    /// The Windows user folder the backup was made from, like
+    /// `C:/Users/Alex` (forward slashes, as Ludusavi writes paths). Saves
+    /// are moved to the new user folder when it differs.
+    pub user_folder: Option<String>,
 }
 
 impl Default for Manifest {
@@ -130,6 +134,7 @@ impl Default for Manifest {
             folders: Vec::new(),
             folders_bytes: None,
             settings: None,
+            user_folder: None,
         }
     }
 }
@@ -151,6 +156,11 @@ impl Manifest {
     pub fn touch(&mut self) {
         self.updated = chrono::Local::now().to_rfc3339();
         self.ngplus_version = crate::VERSION.into();
+        if let Ok(home) = std::env::var("USERPROFILE")
+            && !home.is_empty()
+        {
+            self.user_folder = Some(home.replace('\\', "/"));
+        }
     }
 
     /// When the backup was last written.

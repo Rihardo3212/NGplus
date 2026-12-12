@@ -7,6 +7,38 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-12
+
+### Fixed
+- **Before reset**: a backup that was cancelled or failed no longer moves on
+  to "Ready to reset — your progress is saved". It goes back to the start so
+  it can be run again.
+- **After reset** uses the profile the backup was made with (Gaming, a
+  custom one) on a fresh Windows, where no profile is picked yet. A profile
+  picked on the new PC still wins.
+- **Game saves** go to the new user folder when the Windows user name
+  changed (for example a Microsoft account folder before, a local account
+  after Prepare USB). Ludusavi gets a temporary settings copy with a restore
+  redirect; your own Ludusavi settings are not changed.
+- **Folders**: Documents, Pictures, Desktop, Music, Videos and Downloads are
+  read from where Windows keeps them now (OneDrive folder backup, or moved to
+  another drive), instead of an empty folder under the user folder.
+- **Debloat & Optimize** stops before changing anything when Windows made no
+  restore point (it went on before).
+- **Re-link games**: an Epic `LauncherInstalled.dat` that starts with a byte
+  order mark, or can't be read, is no longer replaced with an empty list.
+  A re-link that fails halfway keeps its undo record, and undo waits until
+  the Epic Games Launcher is closed.
+- **Prepare USB** puts NewGame+ on the new account's own desktop instead of
+  the shared Public desktop, so it can update itself. Account names ending
+  in a period, and CON, NUL, COM1 and the like, are refused (Windows can't
+  make them).
+- A `tweaks.toml` placed next to the exe is refused if it touches anything on
+  the "Never do" list (Windows Update, Defender, UAC, the page file, CPU
+  mitigations).
+- A crash with user or folder names that have letters like ä or ņ, and
+  PowerShell commands with curly quotes (’) in a path.
+
 ## [0.13.3] - 2026-12-11
 
 ### Fixed
@@ -399,7 +431,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.3...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.4...HEAD
+[0.13.4]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.0...v0.13.1

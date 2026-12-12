@@ -9,8 +9,9 @@
   - makes the local account named below, with no password, and signs in to
     it once by itself (AutoLogon, LogonCount 1). Add a password afterwards in
     Settings > Accounts > Sign-in options;
-  - copies NewGame+ from NewGamePlus-setup\ on this stick to the desktop and
-    opens it at the first sign-in, on After reset.
+  - copies NewGame+ from NewGamePlus-setup\ on this stick to your own desktop
+    (so it can update itself) and opens it at the first sign-in, on After
+    reset.
   No password is stored here; the account name is the only thing you typed.
   Delete this file (or use "Remove from USB" in NewGame+) to install Windows
   the normal way.
@@ -30,7 +31,10 @@
   uses "start" so it returns at once: Explorer waits for RunOnce entries, and
   if the desktop isn't ready within a few minutes of the first sign-in,
   Windows undoes the setup and starts it over;
-  Microsoft-Windows-Deployment/RunSynchronous (specialize, runs as SYSTEM).
+  Microsoft-Windows-Deployment/RunSynchronous (specialize, runs as SYSTEM,
+  before the account exists, so the copy waits in %ProgramData% and moves to
+  the account's own desktop at the first sign-in: the shared Public desktop
+  needs admin rights to change, which broke self-update).
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
   <settings pass="windowsPE">
@@ -45,8 +49,13 @@
       <RunSynchronous>
         <RunSynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <Description>Copy NewGame+ from the USB stick to the desktop</Description>
-          <Path>cmd.exe /c for %d in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %d:\NewGamePlus-setup\ngplus.exe copy /y %d:\NewGamePlus-setup\ngplus.exe "%PUBLIC%\Desktop\NewGame+.exe"</Path>
+          <Description>Copy NewGame+ from the USB stick (the user folder does not exist yet)</Description>
+          <Path>cmd.exe /c mkdir "%ProgramData%\NewGamePlus-setup" &amp; for %d in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %d:\NewGamePlus-setup\ngplus.exe copy /y %d:\NewGamePlus-setup\ngplus.exe "%ProgramData%\NewGamePlus-setup\NewGame+.exe"</Path>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>2</Order>
+          <Description>Let the new user move that copy to their desktop</Description>
+          <Path>cmd.exe /c if exist "%ProgramData%\NewGamePlus-setup" icacls "%ProgramData%\NewGamePlus-setup" /grant *S-1-5-32-545:(OI)(CI)M /T</Path>
         </RunSynchronousCommand>
       </RunSynchronous>
     </component>
@@ -85,8 +94,13 @@
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
+          <Description>Move NewGame+ to the desktop of the new account</Description>
+          <CommandLine>cmd.exe /c if exist "%ProgramData%\NewGamePlus-setup\NewGame+.exe" move /y "%ProgramData%\NewGamePlus-setup\NewGame+.exe" "%USERPROFILE%\Desktop\NewGame+.exe" &amp; rmdir "%ProgramData%\NewGamePlus-setup"</CommandLine>
+        </SynchronousCommand>
+        <SynchronousCommand wcm:action="add">
+          <Order>2</Order>
           <Description>Open NewGame+ on After reset once the desktop shows</Description>
-          <CommandLine>cmd.exe /c if exist "%PUBLIC%\Desktop\NewGame+.exe" reg add HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /v NewGamePlus /t REG_SZ /d "cmd.exe /c start \"\" \"%PUBLIC%\Desktop\NewGame+.exe\" --open after-reset" /f</CommandLine>
+          <CommandLine>cmd.exe /c if exist "%USERPROFILE%\Desktop\NewGame+.exe" reg add HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /v NewGamePlus /t REG_SZ /d "cmd.exe /c start \"\" \"%USERPROFILE%\Desktop\NewGame+.exe\" --open after-reset" /f</CommandLine>
         </SynchronousCommand>
       </FirstLogonCommands>
     </component>

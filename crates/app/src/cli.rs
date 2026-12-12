@@ -282,6 +282,10 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
                 );
             }
             println!("Restoring from {}", backup.root().display());
+            let (profile, from_backup) = settings.restore_profile(&backup);
+            if from_backup {
+                println!("Using the {} profile saved with the backup", profile.name);
+            }
             let parts = parse_parts(
                 &only,
                 &[

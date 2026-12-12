@@ -290,8 +290,19 @@ where
 }
 
 /// Quotes a string for use inside a PowerShell single-quoted literal.
+/// PowerShell also ends such a literal at the curly quotes U+2018-U+201B,
+/// so those are doubled too (a doubled quote is one literal quote).
 pub fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
 }
 
 /// First non-empty line of a text, trimmed.
@@ -306,6 +317,16 @@ mod tests {
     #[test]
     fn quoting_escapes_single_quotes() {
         assert_eq!(ps_quote("it's"), "'it''s'");
+        assert_eq!(ps_quote("Bob’s ‘x‚y‛"), "'Bob’’s ‘‘x‚‚y‛‛'");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn curly_quotes_survive_powershell() {
+        // Read-only: PowerShell just echoes the literal back.
+        let text = "D:\\Bob’s ‘ISO’ ‚x‛ it's.iso";
+        let out = powershell(&format!("Write-Output {}", ps_quote(text))).unwrap();
+        assert_eq!(out.stdout.trim(), text);
     }
 
     #[test]

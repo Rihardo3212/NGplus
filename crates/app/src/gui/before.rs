@@ -91,6 +91,9 @@ struct Before {
     /// Background scans still running.
     scanning: u8,
     scanned: bool,
+    /// The last backup job finished with every step done (not cancelled,
+    /// nothing failed). Only then does "Ready to reset" say it's saved.
+    backup_ok: bool,
 }
 
 /// What the saves scan found, for the card.
@@ -132,6 +135,7 @@ thread_local! {
         preview_gen: 0,
         scanning: 0,
         scanned: false,
+        backup_ok: false,
     });
 }
 
@@ -246,13 +250,20 @@ pub fn init(ui: &AppWindow) {
     let weak = ui.as_weak();
     state.on_finished(move || {
         if let Some(ui) = weak.upgrade() {
-            let backup = with(|s| s.backup.clone());
+            let (backup, ok) = with(|s| (s.backup.clone(), std::mem::take(&mut s.backup_ok)));
             match backup {
-                Some(b) if b.exists() => {
+                // Only a backup that finished in full leads to "Ready to
+                // reset — your progress is saved". After a cancel or a
+                // failure, go back to the start so it can be run again.
+                Some(b) if ok && b.exists() => {
                     ui.global::<BeforeState>().set_stage(3);
                     ready::enter(&ui, b);
                 }
-                _ => {
+                Some(_) => {
+                    ui.global::<BeforeState>().set_stage(0);
+                    on_enter(&ui);
+                }
+                None => {
                     ui.global::<BeforeState>().set_stage(0);
                     ui.set_current_screen(crate::Screen::Home);
                 }
@@ -1293,6 +1304,7 @@ fn run(ui: &AppWindow) {
             cancelled = outcome.cancelled,
             "backup finished"
         );
+        with(|s| s.backup_ok = outcome.all_ok());
         refresh_home(ui);
     });
 }
@@ -1330,6 +1342,7 @@ mod tests {
             preview_gen: 0,
             scanning: 0,
             scanned: false,
+            backup_ok: false,
         }
     }
 
