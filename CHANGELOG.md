@@ -7,6 +7,14 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.13.5] - 2026-12-12
+
+### Fixed
+- Ticking or unticking a row in a list (apps, game saves, settings,
+  folders) no longer jumps the list, or the page, back to the top.
+  Before reset and After reset now update the rows in place instead of
+  rebuilding every list.
+
 ## [0.13.4] - 2026-12-12
 
 ### Fixed
@@ -431,7 +439,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.4...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.5...HEAD
+[0.13.5]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.4...v0.13.5
 [0.13.4]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.3...v0.13.4
 [0.13.3]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.2...v0.13.3
 [0.13.2]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.1...v0.13.2

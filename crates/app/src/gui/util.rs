@@ -9,6 +9,30 @@ pub fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
 
+/// Puts `items` into the model `current` without replacing it when the
+/// number of rows is the same: only rows that changed get new data. A new
+/// model would make Slint rebuild every row, and a scrolled list (or the
+/// page around it) jumps back to the top when you tick one box. Calls `set`
+/// with a new model only when the row count changed.
+pub fn sync_model<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    items: Vec<T>,
+    set: impl FnOnce(ModelRc<T>),
+) {
+    use slint::Model;
+    if let Some(rows) = current.as_any().downcast_ref::<VecModel<T>>()
+        && rows.row_count() == items.len()
+    {
+        for (i, item) in items.into_iter().enumerate() {
+            if rows.row_data(i).as_ref() != Some(&item) {
+                rows.set_row_data(i, item);
+            }
+        }
+        return;
+    }
+    set(model(items));
+}
+
 pub fn strings<I, S>(items: I) -> ModelRc<SharedString>
 where
     I: IntoIterator<Item = S>,
@@ -162,6 +186,22 @@ mod tests {
             "AllowTelemetry",
             "short words stay"
         );
+    }
+
+    #[test]
+    fn sync_model_keeps_the_model_when_only_rows_change() {
+        use slint::Model;
+        let current = model(vec![1, 2, 3]);
+        // Same row count: rows are updated in the same model (so Slint keeps
+        // the row elements and the scroll position).
+        sync_model(current.clone(), vec![1, 5, 3], |_| {
+            panic!("must not replace the model")
+        });
+        assert_eq!(current.iter().collect::<Vec<_>>(), [1, 5, 3]);
+        // A different row count needs a new model.
+        let mut replaced = None;
+        sync_model(current.clone(), vec![1, 2], |m| replaced = Some(m));
+        assert_eq!(replaced.unwrap().iter().collect::<Vec<_>>(), [1, 2]);
     }
 
     fn names(v: &[&str]) -> Vec<String> {

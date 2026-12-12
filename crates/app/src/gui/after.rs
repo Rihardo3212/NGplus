@@ -16,7 +16,7 @@ use ngplus_core::settings::Settings;
 use ngplus_core::tweaks::{Preset, SettingsRestore};
 use slint::{ComponentHandle, SharedString};
 
-use super::util::{card, model, section, strings};
+use super::util::{card, model, section, strings, sync_model};
 use super::{jobrun, refresh_home};
 use crate::{AfterState, AppWindow, BackupRow, CheckRow, Screen};
 
@@ -454,9 +454,10 @@ fn render(ui: &AppWindow) {
             .collect();
         (cards, apps, folders, s.keep_both)
     });
-    state.set_categories(model(cards));
-    state.set_apps(model(apps));
-    state.set_folders(model(folders));
+    // Update in place, so ticking an app doesn't scroll the page back up.
+    sync_model(state.get_categories(), cards, |m| state.set_categories(m));
+    sync_model(state.get_apps(), apps, |m| state.set_apps(m));
+    sync_model(state.get_folders(), folders, |m| state.set_folders(m));
     state.set_keep_both(keep_both);
 }
 

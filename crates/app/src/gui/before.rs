@@ -20,7 +20,7 @@ use ngplus_core::system::Drive;
 use ngplus_core::tweaks::SettingsBackup;
 use slint::{ComponentHandle, SharedString};
 
-use super::util::{card, chips, model, section, strings};
+use super::util::{card, chips, model, section, strings, sync_model};
 use super::{jobrun, ready, refresh_home};
 use crate::{AppWindow, BeforeState, CheckRow, DriveRow};
 
@@ -1137,11 +1137,12 @@ fn render(ui: &AppWindow) {
         )
     });
     let [folders, apps, saves, settings] = rows;
-    state.set_categories(model(cards));
-    state.set_folders(model(folders));
-    state.set_apps(model(apps));
-    state.set_saves(model(saves));
-    state.set_settings(model(settings));
+    // Update in place, so ticking a row doesn't scroll anything back up.
+    sync_model(state.get_categories(), cards, |m| state.set_categories(m));
+    sync_model(state.get_folders(), folders, |m| state.set_folders(m));
+    sync_model(state.get_apps(), apps, |m| state.set_apps(m));
+    sync_model(state.get_saves(), saves, |m| state.set_saves(m));
+    sync_model(state.get_settings(), settings, |m| state.set_settings(m));
     state.set_can_continue(can_continue);
     state.set_scanning(scanning);
     let total = with(|s| match &s.backup {
