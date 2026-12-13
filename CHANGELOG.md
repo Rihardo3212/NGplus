@@ -7,6 +7,16 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.13.9] - 2026-12-13
+
+### Fixed
+- **Prepare USB**: the new account signs in by itself only the first time.
+  Windows used to leave automatic sign-in switched on, so after you added a
+  password, every start showed "The user name or password is incorrect".
+  Sticks made with an older version still have this; make the stick again
+  or run `Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name AutoAdminLogon -Value 0`
+  in an admin PowerShell after the reset.
+
 ## [0.13.8] - 2026-12-13
 
 ### Fixed
@@ -492,7 +502,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.8...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.9...HEAD
+[0.13.9]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.8...v0.13.9
 [0.13.8]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.7...v0.13.8
 [0.13.7]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.6...v0.13.7
 [0.13.6]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.5...v0.13.6

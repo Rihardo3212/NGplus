@@ -500,6 +500,8 @@ mod tests {
             .find(|n| n.has_tag_name("LogonCount"))
             .and_then(|n| n.text());
         assert_eq!(count, Some("1"));
+        // ...and turns it off afterwards: Windows leaves AutoAdminLogon on.
+        assert!(text.contains(r"/v AutoAdminLogon /t REG_SZ /d 0 /f"));
         let names: Vec<&str> = doc
             .descendants()
             .filter(|n| n.is_element())
