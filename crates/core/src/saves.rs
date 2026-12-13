@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::backup_dir::{BackupDir, plural};
 use crate::error::{Error, Result};
-use crate::job::{ItemKind, Preview, PreviewItem, Step, StepContext, StepReport};
+use crate::job::{ItemKind, Preview, PreviewItem, SpaceNeed, Step, StepContext, StepReport};
 use crate::paths::format_bytes;
 use crate::process;
 
@@ -473,11 +473,32 @@ fn add_restore_redirect(config: &str, source: &str, target: &str) -> String {
 fn redirect_config_dir(source: &str, target: &str) -> Result<PathBuf> {
     let from = config_dir()
         .or_else(|| std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ludusavi")));
-    let dir = crate::paths::local_data_dir()
-        .map_err(|e| Error::msg(e.to_string()))?
-        .join("ludusavi-restore");
+    let dir = redirect_dir()?;
     make_redirect_config(from.as_deref(), &dir, source, target)?;
     Ok(dir)
+}
+
+/// NewGame+'s own temporary Ludusavi config for a new user folder. Only
+/// copies live there (config, game list, cache), so it is removed after use.
+fn redirect_dir() -> Result<PathBuf> {
+    Ok(crate::paths::local_data_dir()
+        .map_err(|e| Error::msg(e.to_string()))?
+        .join("ludusavi-restore"))
+}
+
+/// Removes [`redirect_dir`] when dropped: after the preview, and after the
+/// restore whether it worked, failed or was cancelled.
+struct RedirectDir(Option<PathBuf>);
+
+impl Drop for RedirectDir {
+    fn drop(&mut self) {
+        let Some(dir) = &self.0 else { return };
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => tracing::info!("removed {}", dir.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!(%e, "could not remove {}", dir.display()),
+        }
+    }
 }
 
 fn make_redirect_config(from: Option<&Path>, dir: &Path, source: &str, target: &str) -> Result<()> {
@@ -669,6 +690,23 @@ impl Step for SavesBackup {
         "Back up game saves".into()
     }
 
+    fn space_needed(&self) -> Vec<SpaceNeed> {
+        let Some(scan) = &self.scan else {
+            return Vec::new();
+        };
+        // The scan compares with the backup already there: games that are
+        // the same take no new room.
+        let bytes = scan
+            .active()
+            .filter(|g| !self.is_left_out(&g.name) && g.change != Change::Same)
+            .map(|g| g.bytes)
+            .sum();
+        vec![SpaceNeed {
+            path: self.backup.saves_dir(),
+            bytes,
+        }]
+    }
+
     fn preview(&mut self) -> Result<Preview> {
         let Some(exe) = self.exe.clone() else {
             return Ok(Preview {
@@ -828,18 +866,23 @@ impl SavesRestore {
         }
     }
 
-    fn command(&self, exe: &Path, preview: bool) -> Result<std::process::Command> {
-        let config = match &self.redirect {
-            Some((old, new)) => Some(redirect_config_dir(old, new)?),
-            None => config_dir(),
+    /// The Ludusavi command, and the temporary config to drop once it ran.
+    fn command(&self, exe: &Path, preview: bool) -> Result<(std::process::Command, RedirectDir)> {
+        let (config, temp) = match &self.redirect {
+            Some((old, new)) => {
+                let dir = redirect_config_dir(old, new)?;
+                (Some(dir.clone()), RedirectDir(Some(dir)))
+            }
+            None => (config_dir(), RedirectDir(None)),
         };
-        Ok(ludusavi_command_with(
+        let cmd = ludusavi_command_with(
             exe,
             Mode::Restore,
             &self.backup.saves_dir(),
             preview,
             config,
-        ))
+        );
+        Ok((cmd, temp))
     }
 
     /// Whether the backup holds game saves.
@@ -853,6 +896,21 @@ impl Step for SavesRestore {
         "Restore game saves".into()
     }
 
+    fn space_needed(&self) -> Vec<SpaceNeed> {
+        let (Some(scan), Some(home)) = (&self.scan, std::env::var_os("USERPROFILE")) else {
+            return Vec::new();
+        };
+        let bytes = scan
+            .active()
+            .filter(|g| g.change != Change::Same)
+            .map(|g| g.bytes)
+            .sum();
+        vec![SpaceNeed {
+            path: PathBuf::from(home),
+            bytes,
+        }]
+    }
+
     fn preview(&mut self) -> Result<Preview> {
         if !Self::has_saves(&self.backup) {
             return Err(Error::msg("This backup has no game saves."));
@@ -864,7 +922,7 @@ impl Step for SavesRestore {
             });
         };
         if self.scan.is_none() {
-            let cmd = self.command(&exe, true)?;
+            let (cmd, _temp) = self.command(&exe, true)?;
             self.scan = Some(run_ludusavi(cmd, &AtomicBool::new(false))?);
         }
         let scan = self.scan.as_ref().expect("just set");
@@ -943,8 +1001,10 @@ impl Step for SavesRestore {
         if let Some((old, new)) = &self.redirect {
             ctx.log(format!("saves from {old} go to {new} (new user folder)"));
         }
-        let cmd = self.command(&exe, false)?;
-        let result = run_with_progress(cmd, ctx, None, 0, "Restoring")?;
+        let (cmd, temp) = self.command(&exe, false)?;
+        let result = run_with_progress(cmd, ctx, None, 0, "Restoring");
+        drop(temp);
+        let result = result?;
         ctx.log(format!("restored {}", plural(result.count(), "game")));
         ctx.progress(1.0, "Done");
         let mut report = StepReport::new(format!(
@@ -967,6 +1027,20 @@ impl Step for SavesRestore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_restore_config_is_removed_after_use() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("ludusavi-restore");
+        make_redirect_config(None, &dir, "C:/Users/old", "C:/Users/new").unwrap();
+        std::fs::write(dir.join("cache.yaml"), "x").unwrap();
+        drop(RedirectDir(Some(dir.clone())));
+        assert!(!dir.exists());
+        assert!(parent.path().exists());
+        // Already gone, or never made: nothing to do.
+        drop(RedirectDir(Some(dir)));
+        drop(RedirectDir(None));
+    }
 
     // Shape of real `ludusavi backup --preview --api` output (v0.31), with
     // made-up games. Fields with default values are left out, as Ludusavi does.

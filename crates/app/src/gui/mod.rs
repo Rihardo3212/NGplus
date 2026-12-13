@@ -22,6 +22,19 @@ use slint::ComponentHandle;
 use crate::{AppState, AppWindow, Screen};
 
 pub fn run(open: Option<&str>) -> anyhow::Result<ExitCode> {
+    // One copy at a time: two copies running jobs could clash. `--open`
+    // comes from an update restart (the old copy is still closing), the
+    // first sign-in or the weekly check, so wait a bit longer for it.
+    let wait = if open.is_some() {
+        std::time::Duration::from_secs(15)
+    } else {
+        std::time::Duration::from_secs(1)
+    };
+    let Some(_lock) = ngplus_core::os::acquire(ngplus_core::os::APP_LOCK, wait) else {
+        let shown = ngplus_core::os::focus_window(ngplus_core::APP_NAME);
+        tracing::info!(shown, "already open; showing that window instead");
+        return Ok(ExitCode::SUCCESS);
+    };
     let ui = AppWindow::new()?;
     let app = ui.global::<AppState>();
     app.set_version(format!("v{}", ngplus_core::VERSION).into());

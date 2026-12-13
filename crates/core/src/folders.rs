@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backup_dir::{BackupDir, plural};
 use crate::error::{Error, Result};
-use crate::job::{ItemKind, Preview, PreviewItem, Step, StepContext, StepReport};
+use crate::job::{ItemKind, Preview, PreviewItem, SpaceNeed, Step, StepContext, StepReport};
 use crate::paths::format_bytes;
 use crate::profile::FolderSpec;
 
@@ -412,6 +412,28 @@ impl Step for FoldersBackup {
         "Copy folders".into()
     }
 
+    fn space_needed(&self) -> Vec<SpaceNeed> {
+        let Some(scans) = &self.scans else {
+            return Vec::new();
+        };
+        // Same names and skips as `run`: files unchanged since the last
+        // backup take no new room.
+        let base = self.backup.folders_dir();
+        let mut taken = BTreeSet::new();
+        let mut bytes = 0;
+        for (spec, scan) in self.specs.iter().zip(scans) {
+            let Some(scan) = scan else { continue };
+            let dir = base.join(backup_dir_name(&spec.name, &mut taken));
+            bytes += scan
+                .files
+                .iter()
+                .filter(|f| !same_file(&dir.join(&f.rel), f))
+                .map(|f| f.size)
+                .sum::<u64>();
+        }
+        vec![SpaceNeed { path: base, bytes }]
+    }
+
     fn preview(&mut self) -> Result<Preview> {
         let specs = self.specs.clone();
         let scans = self.do_scan()?.to_vec();
@@ -574,6 +596,8 @@ pub struct FoldersRestore {
     backup: BackupDir,
     folders: Vec<SavedFolder>,
     conflict: Conflict,
+    /// What the last preview found would be written, per folder.
+    planned: Vec<SpaceNeed>,
 }
 
 impl FoldersRestore {
@@ -582,6 +606,7 @@ impl FoldersRestore {
             backup,
             folders,
             conflict,
+            planned: Vec::new(),
         }
     }
 
@@ -609,13 +634,29 @@ impl Step for FoldersRestore {
         "Restore folders".into()
     }
 
+    fn space_needed(&self) -> Vec<SpaceNeed> {
+        self.planned.clone()
+    }
+
     fn preview(&mut self) -> Result<Preview> {
         let mut items = Vec::new();
         let mut differ_total = 0;
+        let mut planned = Vec::new();
         for folder in &self.folders {
             let plan = self.plan(folder);
             differ_total += plan.differ.len();
             let bytes: u64 = plan.new.iter().map(|(_, _, f)| f.size).sum();
+            // Kept both: the backup copy is written next to the renamed file.
+            let written = match self.conflict {
+                Conflict::Skip => bytes,
+                Conflict::KeepBoth => {
+                    bytes + plan.differ.iter().map(|(_, _, f)| f.size).sum::<u64>()
+                }
+            };
+            planned.push(SpaceNeed {
+                path: folder.target(),
+                bytes: written,
+            });
             let mut detail = format!(
                 "→ {} · {} new ({})",
                 folder.target().display(),
@@ -641,6 +682,7 @@ impl Step for FoldersRestore {
                 });
             }
         }
+        self.planned = planned;
         if self.folders.is_empty() {
             items.push(PreviewItem::new(ItemKind::Info, "No folders chosen", ""));
         }

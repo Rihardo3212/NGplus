@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use ngplus_core::apps::AppsBackup;
 use ngplus_core::backup_dir::{BackupDir, ago, check_location, plural};
 use ngplus_core::folders::{self, FoldersBackup};
-use ngplus_core::job::{JobLog, Preview, Step};
+use ngplus_core::job::{self, JobLog, Preview, PreviewItem, Step};
 use ngplus_core::launchers::LaunchersBackup;
 use ngplus_core::paths::{contract_env, format_bytes};
 use ngplus_core::plan::{FinishBackup, Part};
@@ -18,7 +18,7 @@ use ngplus_core::saves::SavesBackup;
 use ngplus_core::settings::{LeftOut, Settings};
 use ngplus_core::system::Drive;
 use ngplus_core::tweaks::SettingsBackup;
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, Model, SharedString};
 
 use super::util::{card, chips, model, section, strings, sync_model};
 use super::{jobrun, ready, refresh_home};
@@ -1242,6 +1242,61 @@ fn show_preview(ui: &AppWindow) {
     });
     state.set_preview(model(sections));
     state.set_preparing(false);
+    check_drive(ui);
+}
+
+/// Checks the backup drive (room for the backup, BitLocker) off the UI
+/// thread and puts any warnings at the top of the preview.
+fn check_drive(ui: &AppWindow) {
+    let Some((gen_, backup, saves, folders)) = with(|s| {
+        let backup = s.backup.clone()?;
+        let parts = chosen_parts(s);
+        let wanted = |p: Part| parts.contains(&p) && part_ok(s, p);
+        let saves = wanted(Part::Saves).then(|| s.saves_step.clone());
+        let folders = (wanted(Part::Folders)
+            && s.folders_preview.as_ref().is_some_and(|p| p.is_ok()))
+        .then(|| s.folders_step.clone());
+        Some((s.preview_gen, backup, saves, folders))
+    }) else {
+        return;
+    };
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let mut needs = Vec::new();
+        if let Some(slot) = &saves
+            && let Some(step) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+        {
+            step.set_backup(backup.clone());
+            needs.extend(step.space_needed().into_iter().map(|n| (0, n)));
+        }
+        if let Some(slot) = &folders
+            && let Some(step) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+        {
+            step.set_backup(backup.clone());
+            needs.extend(step.space_needed().into_iter().map(|n| (1, n)));
+        }
+        let mut items: Vec<PreviewItem> = job::space_problems(&needs, ngplus_core::os::free_space)
+            .iter()
+            .map(|p| PreviewItem::new(job::ItemKind::Warning, &p.drive, p.message()))
+            .collect();
+        items.extend(ngplus_core::backup_dir::bitlocker_warning(&backup));
+        if items.is_empty() {
+            return;
+        }
+        let preview = Ok(Preview {
+            summary: "Check before you back up".into(),
+            items,
+        });
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if with(|s| s.preview_gen) != gen_ {
+                return;
+            }
+            let state = ui.global::<BeforeState>();
+            let mut sections: Vec<_> = state.get_preview().iter().collect();
+            sections.insert(0, section("Backup drive", &preview));
+            state.set_preview(model(sections));
+        });
+    });
 }
 
 fn run(ui: &AppWindow) {

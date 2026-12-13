@@ -255,6 +255,25 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// A warning when the backup's drive is encrypted with BitLocker: after the
+/// reset, it opens only with its recovery key (or password). Asks Explorer,
+/// so it takes a moment; call it off the UI thread.
+pub fn bitlocker_warning(dir: &BackupDir) -> Option<crate::job::PreviewItem> {
+    let drive = crate::paths::drive_of(dir.root())?;
+    (crate::system::bitlocker_on(dir.root()) == Some(true)).then(|| {
+        crate::job::PreviewItem::new(
+            crate::job::ItemKind::Warning,
+            format!("{drive} is encrypted with BitLocker"),
+            format!(
+                "after the reset you need its recovery key (or password) to open the backup. \
+                 Save the key somewhere other than this PC first: \
+                 account.microsoft.com/devices/recoverykey, or in an admin PowerShell: \
+                 manage-bde -protectors -get {drive}"
+            ),
+        )
+    })
+}
+
 /// Checks that a backup location is allowed (not the Windows drive).
 pub fn check_location(dir: &BackupDir) -> Result<()> {
     if crate::paths::is_on_windows_drive(dir.root()) {

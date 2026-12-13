@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use ngplus_core::apps::SavedApps;
 use ngplus_core::backup_dir::{BackupDir, FoundBackup, Manifest, ago, find_backups, plural};
 use ngplus_core::folders::{Conflict, SavedFolder};
-use ngplus_core::job::{JobLog, Step};
+use ngplus_core::job::{JobLog, Step, StepResult};
 use ngplus_core::optimize::OptimizeChoice;
 use ngplus_core::paths::format_bytes;
 use ngplus_core::plan::{self, Part, RestoreOptions};
@@ -42,6 +42,8 @@ struct After {
     folders: Vec<SavedFolder>,
     folder_checked: Vec<bool>,
     keep_both: bool,
+    /// winget IDs that failed in the last restore.
+    retry: Vec<String>,
 }
 
 thread_local! {
@@ -57,6 +59,7 @@ thread_local! {
         folders: Vec::new(),
         folder_checked: Vec::new(),
         keep_both: false,
+        retry: Vec::new(),
     });
 }
 
@@ -67,6 +70,13 @@ fn with<R>(f: impl FnOnce(&mut After) -> R) -> R {
 pub fn init(ui: &AppWindow) {
     let state = ui.global::<AfterState>();
     state.set_presets(strings(["Light", "Recommended", "Custom"]));
+
+    let weak = ui.as_weak();
+    state.on_retry(move || {
+        if let Some(ui) = weak.upgrade() {
+            retry_preview(&ui);
+        }
+    });
 
     let weak = ui.as_weak();
     state.on_search(move || {
@@ -590,6 +600,10 @@ fn make_preview(ui: &AppWindow) {
                     let result = step.preview().map_err(|e| e.to_string());
                     sections.push((step.title(), result));
                 }
+                // A drive too full for the restore: say so before it starts.
+                if let Some(p) = ngplus_core::job::space_preview(steps.iter().map(|s| s.as_ref())) {
+                    sections.insert(0, ("Free space".to_string(), Ok(p)));
+                }
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = steps;
             }
             Err(e) => sections.push(("Restore".to_string(), Err(e.to_string()))),
@@ -624,12 +638,61 @@ fn run(ui: &AppWindow) {
         let _ = log.add_file(&dir.join("restore.log"));
     }
     ui.global::<AfterState>().set_stage(3);
+    ui.global::<AfterState>().set_retry_count(0);
     jobrun::start(ui, "after", steps, log, |ui, outcome| {
         tracing::info!(
             ok = outcome.all_ok(),
             cancelled = outcome.cancelled,
             "restore finished"
         );
+        let retry: Vec<String> = outcome
+            .results
+            .iter()
+            .flatten()
+            .filter_map(|r| match r {
+                StepResult::Done(report) => Some(report.retry.iter().cloned()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        ui.global::<AfterState>()
+            .set_retry_count(i32::try_from(retry.len()).unwrap_or(i32::MAX));
+        with(|s| s.retry = retry);
         refresh_home(ui);
+    });
+}
+
+/// "Retry failed apps": a preview of installing just those apps again. The
+/// usual "Restore now" button then runs it.
+fn retry_preview(ui: &AppWindow) {
+    if jobrun::is_running(ui) {
+        return;
+    }
+    let Some((backup, profile, ids, slot)) = with(|s| {
+        let backup = s.backups.get(s.selected?)?.dir.clone();
+        (!s.retry.is_empty()).then(|| (backup, s.profile.clone(), s.retry.clone(), s.steps.clone()))
+    }) else {
+        return;
+    };
+    let state = ui.global::<AfterState>();
+    state.set_stage(2);
+    state.set_preparing(true);
+    state.set_preview(model(Vec::new()));
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let sections = match plan::retry_apps_step(&backup, &profile, &ids) {
+            Ok(mut step) => {
+                let result = step.preview().map_err(|e| e.to_string());
+                let title = step.title();
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = vec![Box::new(step)];
+                vec![(title, result)]
+            }
+            Err(e) => vec![("Retry failed apps".to_string(), Err(e.to_string()))],
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let state = ui.global::<AfterState>();
+            state.set_preview(model(sections.iter().map(|(t, r)| section(t, r)).collect()));
+            state.set_preparing(false);
+        });
     });
 }

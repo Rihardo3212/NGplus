@@ -759,6 +759,20 @@ fn run_steps(
             }
         }
     }
+    let mut checks = job::space_preview(steps.iter().map(|s| s.as_ref()))
+        .map(|p| p.items)
+        .unwrap_or_default();
+    if job_name == "backup"
+        && let Some(backup) = backup
+    {
+        checks.extend(ngplus_core::backup_dir::bitlocker_warning(backup));
+    }
+    if !checks.is_empty() {
+        println!("\n== Check first ==");
+        for item in &checks {
+            println!("  ! {}  {}", item.label, item.detail);
+        }
+    }
     if preview_only {
         return Ok(ExitCode::SUCCESS);
     }
@@ -806,6 +820,12 @@ fn run_steps(
                         println!("   note: restart Windows to finish some changes");
                     } else if report.sign_out_needed {
                         println!("   note: sign out and back in to see every change");
+                    }
+                    if !report.retry.is_empty() {
+                        println!(
+                            "   note: to try the failed apps again, run the same restore with --only apps \
+                             (apps already installed are skipped)"
+                        );
                     }
                     manual.extend(report.manual);
                 }

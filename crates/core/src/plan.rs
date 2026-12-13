@@ -283,6 +283,22 @@ pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
     Ok(steps)
 }
 
+/// "Retry failed apps": installs again only the apps with these winget IDs
+/// (from [`StepReport::retry`](crate::job::StepReport::retry)), from the
+/// backup's list and the profile's extras.
+pub fn retry_apps_step(
+    backup: &BackupDir,
+    profile: &Profile,
+    ids: &[String],
+) -> Result<crate::apps::AppsRestore> {
+    let saved = crate::apps::read_saved(backup)?;
+    let list: Vec<_> = crate::apps::plan_install(&saved.apps, &profile.apps.extra, &[])
+        .into_iter()
+        .filter(|a| ids.iter().any(|id| id.eq_ignore_ascii_case(&a.id)))
+        .collect();
+    Ok(crate::apps::AppsRestore::new(list, Vec::new()))
+}
+
 /// Total of a set of previews, e.g. for a summary line.
 pub fn describe_parts(parts: &[Part]) -> String {
     plural(parts.len(), "part")
@@ -335,5 +351,25 @@ mod tests {
         .unwrap();
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].title(), "Reinstall apps");
+    }
+
+    #[test]
+    fn retry_installs_only_the_failed_apps() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = BackupDir::new(dir.path());
+        let app = |id: &str| crate::apps::SavedApp {
+            id: id.into(),
+            name: id.into(),
+            source: "winget".into(),
+        };
+        let saved = crate::apps::SavedApps {
+            apps: vec![app("Git.Git"), app("7zip.7zip"), app("Valve.Steam")],
+            manual: vec![],
+        };
+        crate::error::write_toml(backup.apps_dir().join("apps.toml"), &saved).unwrap();
+        let step =
+            retry_apps_step(&backup, &Profile::built_in_default(), &["7ZIP.7zip".into()]).unwrap();
+        assert_eq!(step.title(), "Reinstall apps");
+        assert_eq!(step.ids(), ["7zip.7zip"]);
     }
 }

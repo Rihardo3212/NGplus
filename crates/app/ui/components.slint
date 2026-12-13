@@ -572,6 +572,9 @@ export component JobView inherits VerticalLayout {
     in property <string> subtitle;
     callback finished-clicked;
     in property <string> finished-text: @tr("Done");
+    // Shown next to it when set, e.g. "Retry 2 failed apps".
+    in property <string> retry-text;
+    callback retry-clicked;
 
     spacing: 24px;
 
@@ -779,6 +782,12 @@ export component JobView inherits VerticalLayout {
             enabled: !JobState.cancel-requested;
             clicked => {
                 JobState.cancel();
+            }
+        }
+        if !JobState.running && root.retry-text != "": SecondaryButton {
+            text: root.retry-text;
+            clicked => {
+                root.retry-clicked();
             }
         }
         if !JobState.running: PrimaryButton {

@@ -8,6 +8,8 @@ export global ReadyState {
     in-out property <string> summary;
     // "D:"
     in-out property <string> backup-drive;
+    // The backup drive is encrypted with BitLocker.
+    in-out property <bool> backup-encrypted;
     in-out property <string> exe-path;
     in-out property <bool> searching;
     in-out property <string> iso-path;
@@ -130,6 +132,12 @@ export component ReadyView inherits VerticalLayout {
         kind: "success";
         title: @tr("Your progress is saved");
         text: ReadyState.summary;
+    }
+
+    if ReadyState.backup-encrypted: Notice {
+        kind: "warning";
+        title: @tr("Your backup drive is encrypted with BitLocker");
+        text: @tr("After the reset you need its recovery key (or its password) to open the backup. Save the key somewhere other than this PC first: account.microsoft.com/devices/recoverykey, or in an admin PowerShell run: manage-bde -protectors -get ") + ReadyState.backup-drive;
     }
 
     Text {

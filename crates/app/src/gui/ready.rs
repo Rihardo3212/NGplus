@@ -304,6 +304,17 @@ pub fn enter(ui: &AppWindow, backup: BackupDir) {
         });
     });
 
+    state.set_backup_encrypted(false);
+    let weak = ui.as_weak();
+    let root = backup.root().to_path_buf();
+    std::thread::spawn(move || {
+        let encrypted = ngplus_core::system::bitlocker_on(&root) == Some(true);
+        tracing::info!(encrypted, "backup drive BitLocker");
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.global::<ReadyState>().set_backup_encrypted(encrypted);
+        });
+    });
+
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         // Only local and USB drives; network drives can be slow.

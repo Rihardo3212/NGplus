@@ -729,6 +729,11 @@ impl AppsRestore {
         }
     }
 
+    /// winget IDs this step installs, in order.
+    pub fn ids(&self) -> Vec<&str> {
+        self.apps.iter().map(|a| a.id.as_str()).collect()
+    }
+
     fn installed(&mut self) -> &BTreeSet<String> {
         self.installed_ids.get_or_insert_with(|| {
             winget_list()
@@ -814,6 +819,7 @@ impl Step for AppsRestore {
         let total = self.apps.len().max(1);
         let (mut ok, mut skipped) = (0, 0);
         let mut failed: Vec<(String, String)> = Vec::new();
+        let mut retry: Vec<String> = Vec::new();
         let mut needs_restart: Vec<String> = Vec::new();
         for (i, app) in self.apps.iter().enumerate() {
             ctx.check_cancelled()?;
@@ -843,6 +849,7 @@ impl Step for AppsRestore {
                 InstallOutcome::Failed(why) => {
                     ctx.log(format!("{} failed: {why}", app.id));
                     failed.push((app.name.clone(), why));
+                    retry.push(app.id.clone());
                 }
             }
         }
@@ -869,6 +876,7 @@ impl Step for AppsRestore {
                 url: None,
             })
             .collect();
+        report.retry = retry;
         for (name, why) in failed {
             report.warnings.push(format!("{name}: {why}"));
             report.manual.push(ManualItem {

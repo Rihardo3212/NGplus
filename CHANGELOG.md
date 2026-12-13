@@ -7,6 +7,30 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-13
+
+### Added
+- **Free-space check**: before a backup or restore copies anything, NewGame+
+  adds up what will be written to each drive (game saves, folders) and checks
+  it against the free space, with some room to spare. The preview warns, and
+  steps that don't fit stop before they start instead of failing halfway.
+  Files already in the backup are not counted again.
+- **BitLocker warning**: if the backup drive is encrypted with BitLocker, the
+  Before reset preview and the Ready to reset page say so: after the reset the
+  backup opens only with that drive's recovery key (or password), so save it
+  first. Read from File Explorer, no admin rights needed.
+- **Retry failed apps**: when some apps don't install, the finished restore
+  shows "Retry N failed apps". It previews and installs just those apps.
+- **One copy at a time**: opening NewGame+ while it's already open brings the
+  open window to the front instead of starting a second copy that could run
+  a job at the same time. After an update the new version waits for the old
+  one to close.
+
+### Fixed
+- The temporary Ludusavi config made when the user folder changed
+  (`%LOCALAPPDATA%\NewGamePlus\ludusavi-restore`) is removed after the restore
+  and after its preview.
+
 ## [0.13.9] - 2026-12-13
 
 ### Fixed
@@ -502,7 +526,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.9...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.9...v0.14.0
 [0.13.9]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.8...v0.13.9
 [0.13.8]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.7...v0.13.8
 [0.13.7]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.6...v0.13.7

@@ -18,6 +18,7 @@ pub mod host;
 pub mod job;
 pub mod launchers;
 pub mod optimize;
+pub mod os;
 pub mod paths;
 pub mod plan;
 pub mod process;

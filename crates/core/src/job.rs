@@ -7,7 +7,7 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -74,6 +74,106 @@ pub struct ManualItem {
     pub url: Option<String>,
 }
 
+/// Room a step will take on a drive, known once its preview has run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceNeed {
+    /// Where the files go (the folder need not exist yet).
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+/// Kept free on top of what a job writes: logs, Ludusavi's own files, and
+/// room for Windows on the system drive.
+pub const SPACE_MARGIN: u64 = 200 * 1024 * 1024;
+
+/// A drive that is too full for the steps that write to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpaceProblem {
+    /// "D:" (or the folder, for a network path).
+    pub drive: String,
+    /// What the steps write, plus [`SPACE_MARGIN`].
+    pub needed: u64,
+    pub free: u64,
+    /// Indexes of the steps that write there.
+    pub steps: Vec<usize>,
+}
+
+impl SpaceProblem {
+    pub fn message(&self) -> String {
+        format!(
+            "Not enough free space on {}: this needs about {} and {} is free. \
+             Free up some space or pick another drive.",
+            self.drive,
+            crate::paths::format_bytes(self.needed),
+            crate::paths::format_bytes(self.free)
+        )
+    }
+}
+
+/// What each step will write and where, after their previews.
+pub fn space_needs<'a>(
+    steps: impl IntoIterator<Item = &'a (dyn Step + 'a)>,
+) -> Vec<(usize, SpaceNeed)> {
+    steps
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, s)| s.space_needed().into_iter().map(move |n| (i, n)))
+        .filter(|(_, n)| n.bytes > 0)
+        .collect()
+}
+
+/// Drives that can't take what the steps will write. Steps writing to the
+/// same drive are added up. `free` gives the free bytes for a path (`None`:
+/// unknown, so that drive isn't checked).
+pub fn space_problems(
+    needs: &[(usize, SpaceNeed)],
+    free: impl Fn(&Path) -> Option<u64>,
+) -> Vec<SpaceProblem> {
+    let mut drives: Vec<(String, PathBuf, u64, Vec<usize>)> = Vec::new();
+    for (index, need) in needs {
+        let drive =
+            crate::paths::drive_of(&need.path).unwrap_or_else(|| need.path.display().to_string());
+        match drives.iter_mut().find(|d| d.0 == drive) {
+            Some(d) => {
+                d.2 += need.bytes;
+                if !d.3.contains(index) {
+                    d.3.push(*index);
+                }
+            }
+            None => drives.push((drive, need.path.clone(), need.bytes, vec![*index])),
+        }
+    }
+    drives
+        .into_iter()
+        .filter_map(|(drive, path, bytes, steps)| {
+            let free = free(&path)?;
+            let needed = bytes.saturating_add(SPACE_MARGIN);
+            (needed > free).then_some(SpaceProblem {
+                drive,
+                needed,
+                free,
+                steps,
+            })
+        })
+        .collect()
+}
+
+/// A preview section for drives that are too full, or `None` if they all
+/// have room. Shown with the other previews before anything runs.
+pub fn space_preview<'a>(steps: impl IntoIterator<Item = &'a (dyn Step + 'a)>) -> Option<Preview> {
+    let problems = space_problems(&space_needs(steps), crate::os::free_space);
+    if problems.is_empty() {
+        return None;
+    }
+    Some(Preview {
+        summary: "Not enough free space".into(),
+        items: problems
+            .iter()
+            .map(|p| PreviewItem::new(ItemKind::Warning, &p.drive, p.message()))
+            .collect(),
+    })
+}
+
 /// What a finished step did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StepReport {
@@ -85,6 +185,10 @@ pub struct StepReport {
     /// problem: it isn't listed with the warnings.
     #[serde(default)]
     pub sign_out_needed: bool,
+    /// IDs of items that failed and can be tried again (winget IDs, for
+    /// app installs).
+    #[serde(default)]
+    pub retry: Vec<String>,
 }
 
 impl StepReport {
@@ -143,6 +247,12 @@ pub trait Step: Send {
     /// example: no restore point, no changes).
     fn stops_job_on_failure(&self) -> bool {
         false
+    }
+
+    /// What this step will write and where, once [`Step::preview`] has run.
+    /// Checked against free space before the job starts.
+    fn space_needed(&self) -> Vec<SpaceNeed> {
+        Vec::new()
     }
 }
 
@@ -252,7 +362,23 @@ pub fn run_job(
 ) {
     let mut cancelled = false;
     let mut stopped: Option<String> = None;
+    // A full drive stops its steps before they start, not halfway through.
+    let too_full = space_problems(
+        &space_needs(steps.iter().map(|s| s.as_ref())),
+        crate::os::free_space,
+    );
+    for p in &too_full {
+        log.write(&p.message());
+    }
     for (index, step) in steps.iter_mut().enumerate() {
+        if let Some(p) = too_full.iter().find(|p| p.steps.contains(&index)) {
+            log.write(&format!("step not started: {}: no room", step.title()));
+            let _ = events.send(Event::StepFinished {
+                index,
+                result: StepResult::Failed(p.message()),
+            });
+            continue;
+        }
         if let Some(why) = &stopped {
             let _ = events.send(Event::StepFinished {
                 index,
@@ -373,6 +499,73 @@ mod tests {
             }
         ));
         assert_eq!(events.last(), Some(&Event::JobFinished { cancelled: true }));
+    }
+
+    struct Big(PathBuf);
+
+    impl Step for Big {
+        fn title(&self) -> String {
+            "big".into()
+        }
+        fn preview(&mut self) -> Result<Preview> {
+            Ok(Preview::default())
+        }
+        fn run(&mut self, _: &StepContext) -> Result<StepReport> {
+            panic!("must not start on a full drive");
+        }
+        fn space_needed(&self) -> Vec<SpaceNeed> {
+            vec![SpaceNeed {
+                path: self.0.clone(),
+                bytes: u64::MAX / 4,
+            }]
+        }
+    }
+
+    #[test]
+    fn a_step_that_doesnt_fit_never_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let steps: Vec<Box<dyn Step>> = vec![
+            Box::new(Big(dir.path().join("saves"))),
+            Box::new(Fake {
+                name: "b",
+                fail: false,
+            }),
+        ];
+        let preview = space_preview(steps.iter().map(|s| s.as_ref())).unwrap();
+        assert_eq!(preview.items[0].kind, ItemKind::Warning);
+        run_job(steps, tx, Arc::new(AtomicBool::new(false)), JobLog::none());
+        let events: Vec<Event> = rx.iter().collect();
+        assert!(!events.contains(&Event::StepStarted { index: 0 }));
+        assert!(events.iter().any(|e| matches!(e,
+            Event::StepFinished { index: 0, result: StepResult::Failed(m) }
+                if m.starts_with("Not enough free space"))));
+        assert!(events.contains(&Event::StepFinished {
+            index: 1,
+            result: StepResult::Done(StepReport::new("ok"))
+        }));
+    }
+
+    #[test]
+    fn needs_on_one_drive_add_up() {
+        let mb = 1024 * 1024;
+        let need = |p: &str, mb_: u64| SpaceNeed {
+            path: PathBuf::from(p),
+            bytes: mb_ * mb,
+        };
+        let needs = vec![
+            (0, need(r"D:\NewGamePlus\saves", 600)),
+            (1, need(r"d:\NewGamePlus\folders", 600)),
+            (2, need(r"E:\x", 600)),
+        ];
+        // 1 GB free on every drive: D: needs 1.2 GB + margin, E: fits.
+        let problems = space_problems(&needs, |_| Some(1024 * mb));
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].drive, "D:");
+        assert_eq!(problems[0].steps, vec![0, 1]);
+        assert_eq!(problems[0].needed, 1200 * mb + SPACE_MARGIN);
+        // Unknown free space: not checked.
+        assert!(space_problems(&needs, |_| None).is_empty());
     }
 
     struct Gate;

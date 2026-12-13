@@ -1,5 +1,7 @@
 //! Facts about the running Windows: version, build, drives.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
@@ -175,9 +177,52 @@ fn drives_from_raw(raw: Vec<RawDisk>, windows_drive: &str) -> Vec<Drive> {
     drives
 }
 
+/// Whether BitLocker protects the drive holding `path`, as File Explorer
+/// shows it (no admin rights needed). `None`: couldn't tell.
+///
+/// A backup on an encrypted drive can only be opened after the reset with
+/// that drive's recovery key (or its password, for a USB drive).
+pub fn bitlocker_on(path: &Path) -> Option<bool> {
+    let drive = crate::paths::drive_of(path)?;
+    let out = process::powershell(&format!(
+        "(New-Object -ComObject Shell.Application).NameSpace('{drive}\\').Self.ExtendedProperty('System.Volume.BitLockerProtection')"
+    ))
+    .ok()?;
+    bitlocker_from_shell(&out.stdout)
+}
+
+/// Explorer's `System.Volume.BitLockerProtection` value. Microsoft doesn't
+/// document it; the values seen in use are 1 on, 2 off, 3 encrypting,
+/// 4 decrypting, 5 suspended, 6 on and locked, 8 waiting to be turned on
+/// (encrypted with a key anyone can use), 0 or empty: can't be encrypted.
+fn bitlocker_from_shell(value: &str) -> Option<bool> {
+    match value.trim().parse::<u32>().ok()? {
+        1 | 3 | 4 | 5 | 6 => Some(true),
+        0 | 2 | 8 => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitlocker_values() {
+        assert_eq!(bitlocker_from_shell("1\r\n"), Some(true));
+        assert_eq!(bitlocker_from_shell("6"), Some(true));
+        assert_eq!(bitlocker_from_shell("2"), Some(false));
+        assert_eq!(bitlocker_from_shell("8"), Some(false));
+        assert_eq!(bitlocker_from_shell(""), None);
+        assert_eq!(bitlocker_from_shell("42"), None);
+    }
+
+    #[test]
+    fn bitlocker_reads_a_real_drive() {
+        // Read-only: asks Explorer about the Windows drive.
+        let windows = crate::paths::windows_drive();
+        assert!(bitlocker_on(Path::new(&format!("{windows}\\"))).is_some());
+    }
 
     #[test]
     fn parses_cim_disks() {
