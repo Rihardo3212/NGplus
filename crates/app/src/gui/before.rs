@@ -550,6 +550,7 @@ fn refresh_drives(ui: &AppWindow) {
                     with(|s| s.backup = None);
                     state.set_drive_index(-1);
                     state.set_target(SharedString::new());
+                    state.set_backup_path(SharedString::new());
                     state.set_location_error(
                         "Plug in another drive or a USB stick for the backup. \
                          It can't go on the Windows drive, because a reset wipes it."
@@ -578,11 +579,13 @@ fn select_drive(ui: &AppWindow, index: usize) {
                 .map(|when| format!(" · updates the backup from {}", ago(when)))
                 .unwrap_or_default();
             state.set_target(format!("Saved to {}{existing}", backup.root().display()).into());
+            state.set_backup_path(backup.root().display().to_string().into());
             state.set_location_error(SharedString::new());
             with(|s| s.backup = Some(backup));
         }
         Err(e) => {
             state.set_target(SharedString::new());
+            state.set_backup_path(SharedString::new());
             state.set_location_error(e.to_string().into());
             with(|s| s.backup = None);
         }
@@ -1248,7 +1251,7 @@ fn show_preview(ui: &AppWindow) {
 /// Checks the backup drive (room for the backup, BitLocker) off the UI
 /// thread and puts any warnings at the top of the preview.
 fn check_drive(ui: &AppWindow) {
-    let Some((gen_, backup, saves, folders)) = with(|s| {
+    let Some((gen_, backup, profile, saves, folders)) = with(|s| {
         let backup = s.backup.clone()?;
         let parts = chosen_parts(s);
         let wanted = |p: Part| parts.contains(&p) && part_ok(s, p);
@@ -1256,7 +1259,7 @@ fn check_drive(ui: &AppWindow) {
         let folders = (wanted(Part::Folders)
             && s.folders_preview.as_ref().is_some_and(|p| p.is_ok()))
         .then(|| s.folders_step.clone());
-        Some((s.preview_gen, backup, saves, folders))
+        Some((s.preview_gen, backup, s.profile.clone(), saves, folders))
     }) else {
         return;
     };
@@ -1275,6 +1278,9 @@ fn check_drive(ui: &AppWindow) {
             step.set_backup(backup.clone());
             needs.extend(step.space_needed().into_iter().map(|n| (1, n)));
         }
+        // The NewGame+ copy goes there too.
+        let finish = FinishBackup::new(backup.clone(), profile);
+        needs.extend(finish.space_needed().into_iter().map(|n| (2, n)));
         let mut items: Vec<PreviewItem> = job::space_problems(&needs, ngplus_core::os::free_space)
             .iter()
             .map(|p| PreviewItem::new(job::ItemKind::Warning, &p.drive, p.message()))

@@ -205,14 +205,13 @@ pub fn start(
             let _ = weak.upgrade_in_event_loop(move |ui| apply(&ui, s));
         }
 
-        let failed = results
-            .iter()
-            .filter(|r| matches!(r, Some(StepResult::Failed(_))))
-            .count();
+        // Everything in the Problems list: failed steps and the problems
+        // finished steps reported (an app that didn't install).
+        let problems = snap.warnings.len();
         let summary = if cancelled {
             "Stopped. Steps that already finished were kept.".to_string()
-        } else if failed > 0 {
-            format!("Finished with {failed} problem(s). See the list on the right.")
+        } else if problems > 0 {
+            format!("Finished with {problems} problem(s). See the list on the right.")
         } else {
             "Everything finished.".to_string()
         };

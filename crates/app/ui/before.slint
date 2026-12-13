@@ -12,6 +12,8 @@ export global BeforeState {
     in-out property <[string]> drive-names;
     in-out property <int> drive-index: -1;
     in-out property <string> target;
+    // Just the backup folder, e.g. "D:\NewGamePlus".
+    in-out property <string> backup-path;
     in-out property <string> location-error;
     in-out property <[CategoryCard]> categories;
     in-out property <[CheckRow]> folders;
@@ -337,7 +339,7 @@ export component BeforeScreen inherits VerticalLayout {
         PageHeader {
             eyebrow: @tr("BEFORE RESET");
             title: @tr("Check what will be saved");
-            subtitle: @tr("Nothing has been copied yet. Everything goes to ") + BeforeState.target + ".";
+            subtitle: @tr("Nothing has been copied yet. Everything goes to ") + BeforeState.backup-path + ".";
             stages: [@tr("Location"), @tr("Choose"), @tr("Preview"), @tr("Back up")];
             stage: 2;
         }

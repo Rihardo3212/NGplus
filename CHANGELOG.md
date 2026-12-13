@@ -7,6 +7,24 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-13
+
+### Fixed
+- On a drive that is too full, the "Finish backup" step now stops with the
+  others instead of copying NewGame+ there and saying "Backup ready".
+- The free-space message no longer reads "on D::".
+- A restore where some apps didn't install no longer says "Everything
+  finished."; it says how many problems there were.
+- The backup preview's subtitle said "Everything goes to Saved to …".
+- The backup preview's free-space estimate includes the NewGame+ copy, like
+  the backup itself.
+
+### Checked
+- v0.14.0 in the VM: free-space check on a nearly full drive (app preview
+  and command line), "Retry 2 failed apps" after declining both installs
+  (then both installed), one copy at a time, BitLocker check on unencrypted
+  drives, and Windows Defender with the release exe.
+
 ## [0.14.0] - 2026-12-13
 
 ### Added
@@ -526,7 +544,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.9...v0.14.0
 [0.13.9]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.8...v0.13.9
 [0.13.8]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.7...v0.13.8

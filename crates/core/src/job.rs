@@ -101,7 +101,7 @@ pub struct SpaceProblem {
 impl SpaceProblem {
     pub fn message(&self) -> String {
         format!(
-            "Not enough free space on {}: this needs about {} and {} is free. \
+            "{} doesn't have enough free space: this needs about {} and {} is free. \
              Free up some space or pick another drive.",
             self.drive,
             crate::paths::format_bytes(self.needed),
@@ -539,7 +539,7 @@ mod tests {
         assert!(!events.contains(&Event::StepStarted { index: 0 }));
         assert!(events.iter().any(|e| matches!(e,
             Event::StepFinished { index: 0, result: StepResult::Failed(m) }
-                if m.starts_with("Not enough free space"))));
+                if m.contains("doesn't have enough free space"))));
         assert!(events.contains(&Event::StepFinished {
             index: 1,
             result: StepResult::Done(StepReport::new("ok"))

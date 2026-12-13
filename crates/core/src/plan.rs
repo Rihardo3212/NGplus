@@ -87,6 +87,20 @@ impl Step for FinishBackup {
         "Finish backup".into()
     }
 
+    /// The exe copy: so on a full drive this step stops with the others
+    /// instead of saying "Backup ready" for a backup that isn't.
+    fn space_needed(&self) -> Vec<crate::job::SpaceNeed> {
+        let bytes = std::env::current_exe()
+            .ok()
+            .filter(|exe| !same_file(exe, &self.exe_target()))
+            .and_then(|exe| std::fs::metadata(exe).ok())
+            .map_or(0, |m| m.len());
+        vec![crate::job::SpaceNeed {
+            path: self.backup.root().to_path_buf(),
+            bytes,
+        }]
+    }
+
     fn preview(&mut self) -> Result<Preview> {
         Ok(Preview {
             summary: "Copy NewGame+ into the backup".into(),
@@ -328,6 +342,16 @@ mod tests {
         assert_eq!(steps.len(), 2);
         assert_eq!(steps[0].title(), "Save app list");
         assert_eq!(steps.last().unwrap().title(), "Finish backup");
+    }
+
+    #[test]
+    fn finishing_a_backup_counts_the_exe_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let finish = FinishBackup::new(BackupDir::new(dir.path()), Profile::built_in_default());
+        let needs = finish.space_needed();
+        assert_eq!(needs.len(), 1);
+        assert_eq!(needs[0].path, dir.path());
+        assert!(needs[0].bytes > 0);
     }
 
     #[test]
