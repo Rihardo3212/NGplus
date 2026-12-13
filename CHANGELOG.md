@@ -7,6 +7,18 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-13
+
+### Added
+- Game saves of the Goldberg Steam emulator (`%APPDATA%\Goldberg SteamEmu
+  Saves`) and its fork gbe_fork (`%APPDATA%\GSE Saves`) are backed up and
+  restored. Ludusavi's game list doesn't cover these folders, so NewGame+
+  copies them itself. Each game shows up in the game saves list with its
+  name (looked up by Steam app ID in Ludusavi's list) and can be left out
+  like any other. The emulator's own settings folder comes along too.
+  When restoring, a file that differs on the new PC is kept as
+  "… (before NewGame+)" before the backup copy goes in its place.
+
 ## [0.14.1] - 2026-12-13
 
 ### Fixed
@@ -544,7 +556,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.9...v0.14.0
 [0.13.9]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.8...v0.13.9

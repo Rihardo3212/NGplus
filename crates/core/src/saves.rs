@@ -13,6 +13,8 @@ use serde::Deserialize;
 
 use crate::backup_dir::{BackupDir, plural};
 use crate::error::{Error, Result};
+use crate::folders::FoldersRestore;
+use crate::goldberg::GoldbergSave;
 use crate::job::{ItemKind, Preview, PreviewItem, SpaceNeed, Step, StepContext, StepReport};
 use crate::paths::format_bytes;
 use crate::process;
@@ -326,6 +328,17 @@ fn config_dir() -> Option<PathBuf> {
         .map(|d| d.join("ludusavi"))
 }
 
+/// Where Ludusavi's game list (`manifest.yaml`) may be: the settings folder
+/// NewGame+ runs it with, then Ludusavi's own.
+pub(crate) fn manifest_paths() -> Vec<PathBuf> {
+    let own = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ludusavi"));
+    config_dir()
+        .into_iter()
+        .chain(own)
+        .map(|d| d.join("manifest.yaml"))
+        .collect()
+}
+
 /// `backup` or `restore`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -626,11 +639,13 @@ fn ludusavi_missing_items() -> Vec<PreviewItem> {
 // ---------------------------------------------------------------------------
 // Backup step
 
-/// Before reset: backs up game saves to `<backup>\saves`.
+/// Before reset: backs up game saves to `<backup>\saves`, and Goldberg
+/// emulator saves (which Ludusavi doesn't know) to `<backup>\goldberg`.
 pub struct SavesBackup {
     backup: BackupDir,
     exe: Option<PathBuf>,
     scan: Option<SavesScan>,
+    goldberg: Option<Vec<GoldbergSave>>,
     /// Game names the user unticked.
     left_out: Vec<String>,
 }
@@ -642,6 +657,7 @@ impl SavesBackup {
             backup,
             exe,
             scan: None,
+            goldberg: None,
             left_out: Vec::new(),
         }
     }
@@ -674,6 +690,25 @@ impl SavesBackup {
         )
     }
 
+    /// Goldberg emulator save folders, looked for once.
+    fn goldberg_saves(&mut self) -> &[GoldbergSave] {
+        self.goldberg.get_or_insert_with(|| {
+            crate::goldberg::find(
+                &crate::goldberg::roots(),
+                crate::goldberg::names_from_ludusavi,
+            )
+        })
+    }
+
+    /// The Goldberg folders that are still ticked.
+    fn chosen_goldberg(&self) -> Vec<&GoldbergSave> {
+        self.goldberg
+            .iter()
+            .flatten()
+            .filter(|g| !self.is_left_out(&g.name))
+            .collect()
+    }
+
     /// Whether Ludusavi is already on this PC.
     pub fn has_ludusavi(&self) -> bool {
         self.exe.is_some()
@@ -683,6 +718,21 @@ impl SavesBackup {
     pub fn scan(&self) -> Option<&SavesScan> {
         self.scan.as_ref()
     }
+
+    /// Every game save the last preview found, ticked or not: Ludusavi's,
+    /// then the Goldberg emulator's.
+    pub fn games(&self) -> Vec<GameSave> {
+        self.scan
+            .iter()
+            .flat_map(|s| s.active().cloned())
+            .chain(self.goldberg.iter().flatten().map(GoldbergSave::to_game))
+            .collect()
+    }
+
+    /// How many of [`Self::games`] are Goldberg emulator saves.
+    pub fn goldberg_count(&self) -> usize {
+        self.goldberg.as_ref().map_or(0, Vec::len)
+    }
 }
 
 impl Step for SavesBackup {
@@ -691,71 +741,123 @@ impl Step for SavesBackup {
     }
 
     fn space_needed(&self) -> Vec<SpaceNeed> {
-        let Some(scan) = &self.scan else {
-            return Vec::new();
-        };
-        // The scan compares with the backup already there: games that are
-        // the same take no new room.
-        let bytes = scan
-            .active()
-            .filter(|g| !self.is_left_out(&g.name) && g.change != Change::Same)
-            .map(|g| g.bytes)
-            .sum();
-        vec![SpaceNeed {
-            path: self.backup.saves_dir(),
-            bytes,
-        }]
+        let mut needs = Vec::new();
+        if let Some(scan) = &self.scan {
+            // The scan compares with the backup already there: games that
+            // are the same take no new room.
+            let bytes = scan
+                .active()
+                .filter(|g| !self.is_left_out(&g.name) && g.change != Change::Same)
+                .map(|g| g.bytes)
+                .sum();
+            needs.push(SpaceNeed {
+                path: self.backup.saves_dir(),
+                bytes,
+            });
+        }
+        let goldberg = self.chosen_goldberg();
+        if !goldberg.is_empty() {
+            let base = self.backup.goldberg_dir();
+            needs.push(SpaceNeed {
+                bytes: crate::goldberg::bytes_to_copy(&base, &goldberg),
+                path: base,
+            });
+        }
+        needs
     }
 
     fn preview(&mut self) -> Result<Preview> {
-        let Some(exe) = self.exe.clone() else {
-            return Ok(Preview {
-                summary: "Ludusavi is needed to find game saves".into(),
-                items: ludusavi_missing_items(),
-            });
-        };
-        if self.scan.is_none() {
-            let cmd = ludusavi_command(&exe, Mode::Backup, &self.backup.saves_dir(), true);
-            self.scan = Some(run_ludusavi(cmd, &AtomicBool::new(false))?);
+        self.goldberg_saves();
+        let mut items = Vec::new();
+        let (mut chosen, mut bytes, mut dropped) = (0, 0, 0);
+        let mut missing = false;
+        let mut found_by_ludusavi = 0;
+        match self.exe.clone() {
+            None => {
+                missing = true;
+                items.extend(ludusavi_missing_items());
+            }
+            Some(exe) => {
+                if self.scan.is_none() {
+                    let cmd = ludusavi_command(&exe, Mode::Backup, &self.backup.saves_dir(), true);
+                    self.scan = Some(run_ludusavi(cmd, &AtomicBool::new(false))?);
+                }
+                let scan = self.scan.as_ref().expect("just set");
+                found_by_ludusavi = scan.count();
+                for g in scan.active() {
+                    if self.is_left_out(&g.name) {
+                        dropped += 1;
+                    } else {
+                        chosen += 1;
+                        bytes += g.bytes;
+                        items.push(PreviewItem::new(ItemKind::Add, &g.name, g.describe()));
+                    }
+                }
+                items.extend(
+                    scan.warnings
+                        .iter()
+                        .map(|w| PreviewItem::new(ItemKind::Warning, "Ludusavi", w)),
+                );
+            }
         }
-        let scan = self.scan.as_ref().expect("just set");
-        let (chosen, dropped): (Vec<&GameSave>, Vec<&GameSave>) =
-            scan.active().partition(|g| !self.is_left_out(&g.name));
-        let mut items: Vec<PreviewItem> = chosen
-            .iter()
-            .map(|g| PreviewItem::new(ItemKind::Add, &g.name, g.describe()))
-            .collect();
-        items.extend(dropped.iter().map(|g| {
-            PreviewItem::new(
-                ItemKind::Warning,
-                &g.name,
-                "left out; this save is lost in the reset unless the game keeps it online",
-            )
-        }));
-        items.extend(
-            scan.warnings
-                .iter()
-                .map(|w| PreviewItem::new(ItemKind::Warning, "Ludusavi", w)),
-        );
-        if scan.count() == 0 {
+        for g in self.goldberg.iter().flatten() {
+            if self.is_left_out(&g.name) {
+                dropped += 1;
+            } else {
+                chosen += 1;
+                bytes += g.bytes();
+                items.push(PreviewItem::new(
+                    ItemKind::Add,
+                    &g.name,
+                    format!("{} · Goldberg emulator", g.to_game().describe()),
+                ));
+            }
+        }
+        // Left out last, Ludusavi's and Goldberg's alike.
+        let left_out = self
+            .games()
+            .into_iter()
+            .filter(|g| self.is_left_out(&g.name))
+            .map(|g| {
+                PreviewItem::new(
+                    ItemKind::Warning,
+                    &g.name,
+                    "left out; this save is lost in the reset unless the game keeps it online",
+                )
+            });
+        items.extend(left_out);
+        if !missing && found_by_ludusavi == 0 && self.goldberg_count() == 0 {
             items.push(PreviewItem::new(
                 ItemKind::Info,
                 "No game saves found",
                 "Ludusavi didn't find saves for any installed game",
             ));
         }
-        let mut summary = format!(
-            "{} · {}",
-            plural(chosen.len(), "game"),
-            format_bytes(chosen.iter().map(|g| g.bytes).sum())
-        );
-        if !dropped.is_empty() {
-            summary.push_str(&format!(" · {} left out", dropped.len()));
+        let mut summary = if missing {
+            let mut s = String::from("Ludusavi is needed to find game saves");
+            if chosen > 0 {
+                s.push_str(&format!(" · {}", crate::goldberg::describe(chosen, bytes)));
+            }
+            s
+        } else {
+            format!("{} · {}", plural(chosen, "game"), format_bytes(bytes))
+        };
+        if dropped > 0 {
+            summary.push_str(&format!(" · {dropped} left out"));
         }
         Ok(Preview { summary, items })
     }
 
     fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
+        // Goldberg saves first: plain copies that need no download.
+        self.goldberg_saves();
+        let goldberg: Vec<GoldbergSave> = self.chosen_goldberg().into_iter().cloned().collect();
+        let goldberg_refs: Vec<&GoldbergSave> = goldberg.iter().collect();
+        let copied =
+            crate::goldberg::back_up(ctx, &self.backup.goldberg_dir(), &goldberg_refs, (0.0, 0.1))?;
+        let goldberg_bytes: u64 = goldberg.iter().map(GoldbergSave::bytes).sum();
+        ctx.check_cancelled()?;
+
         let exe = ensure_ludusavi(&mut self.exe, ctx)?;
         ctx.check_cancelled()?;
 
@@ -781,39 +883,45 @@ impl Step for SavesBackup {
             (Some(scan), None) => scan.total_bytes(),
             _ => 0,
         };
-        if chosen.as_ref().is_some_and(|n| n.is_empty()) {
-            ctx.log("every game save was left out; nothing to back up");
-            ctx.progress(1.0, "Done");
-            return Ok(StepReport::new("No game saves chosen"));
-        }
-        ctx.progress(0.1, "Backing up game saves…");
-        ctx.log(format!("ludusavi backup → {}", saves.display()));
-        let mut cmd = ludusavi_command(&exe, Mode::Backup, &saves, false);
-        if let Some(names) = &chosen {
-            ctx.log(format!("left out by choice: {}", self.left_out.join(", ")));
-            // Positional game names: only these are backed up.
-            cmd.arg("--").args(names);
-        }
-        let result = run_with_progress(cmd, ctx, Some(&saves), expected, "Backing up")?;
+        let result = if chosen.as_ref().is_some_and(|n| n.is_empty()) {
+            ctx.log("every game Ludusavi found was left out");
+            SavesScan::default()
+        } else {
+            ctx.progress(0.1, "Backing up game saves…");
+            ctx.log(format!("ludusavi backup → {}", saves.display()));
+            let mut cmd = ludusavi_command(&exe, Mode::Backup, &saves, false);
+            if let Some(names) = &chosen {
+                ctx.log(format!("left out by choice: {}", self.left_out.join(", ")));
+                // Positional game names: only these are backed up.
+                cmd.arg("--").args(names);
+            }
+            run_with_progress(cmd, ctx, Some(&saves), expected, "Backing up")?
+        };
 
+        let games = result.count() + goldberg.len();
+        let total = result.total_bytes() + goldberg_bytes;
         let mut manifest = self.backup.manifest_or_new();
-        manifest.games = Some(result.count());
-        manifest.saves_bytes = Some(result.total_bytes());
+        manifest.games = Some(games);
+        manifest.saves_bytes = Some(total);
         manifest.touch();
         self.backup.write_manifest(&manifest)?;
-        write_games_txt(&self.backup, &result)?;
+        write_games_txt(&self.backup, &result, &goldberg)?;
 
         ctx.log(format!(
             "saved {} ({})",
-            plural(result.count(), "game"),
-            format_bytes(result.total_bytes())
+            plural(games, "game"),
+            format_bytes(total)
         ));
         ctx.progress(1.0, "Done");
-        let mut report = StepReport::new(format!(
-            "{} saved · {}",
-            plural(result.count(), "game"),
-            format_bytes(result.total_bytes())
-        ));
+        let mut report = if games == 0 && chosen.as_ref().is_some_and(|n| n.is_empty()) {
+            StepReport::new("No game saves chosen")
+        } else {
+            StepReport::new(format!(
+                "{} saved · {}",
+                plural(games, "game"),
+                format_bytes(total)
+            ))
+        };
         report.warnings = result.warnings.clone();
         for game in result.failed() {
             report.warnings.push(format!(
@@ -822,15 +930,26 @@ impl Step for SavesBackup {
                 game.errors.first().map(String::as_str).unwrap_or("failed")
             ));
         }
+        report
+            .warnings
+            .extend(crate::folders::error_summary(&copied.errors));
         Ok(report)
     }
 }
 
 /// `saves\games.txt`: a readable list of what's in the backup.
-fn write_games_txt(backup: &BackupDir, scan: &SavesScan) -> Result<()> {
+fn write_games_txt(backup: &BackupDir, scan: &SavesScan, goldberg: &[GoldbergSave]) -> Result<()> {
     let mut text = String::from("# Games with saves in this backup (made by Ludusavi).\n\n");
     for g in scan.active() {
         text.push_str(&format!("{}  ({})\n", g.name, format_bytes(g.bytes)));
+    }
+    if !goldberg.is_empty() {
+        text.push_str(
+            "\n# Goldberg Steam emulator saves (copied by NewGame+ to ..\\goldberg).\n\n",
+        );
+        for g in goldberg {
+            text.push_str(&format!("{}  ({})\n", g.name, format_bytes(g.bytes())));
+        }
     }
     crate::error::write_string(backup.saves_dir().join("games.txt"), &text)
 }
@@ -852,17 +971,27 @@ pub struct SavesRestore {
     scan: Option<SavesScan>,
     /// `(old, new)` user folders when the user name changed.
     redirect: Option<(String, String)>,
+    /// Goldberg emulator saves, restored by NewGame+ itself.
+    goldberg: Option<FoldersRestore>,
 }
 
 impl SavesRestore {
     pub fn new(backup: BackupDir) -> Self {
         let exe = find_ludusavi(Some(&backup));
         let redirect = user_folder_redirect(&backup);
+        // Goldberg first; it gets the whole bar when Ludusavi has nothing.
+        let span = if Self::has_ludusavi_saves(&backup) {
+            (0.0, 0.1)
+        } else {
+            (0.0, 1.0)
+        };
+        let goldberg = crate::goldberg::restore_step(&backup, span);
         SavesRestore {
             backup,
             exe,
             scan: None,
             redirect,
+            goldberg,
         }
     }
 
@@ -885,9 +1014,17 @@ impl SavesRestore {
         Ok((cmd, temp))
     }
 
-    /// Whether the backup holds game saves.
+    /// Whether the backup holds game saves (Ludusavi's or Goldberg's).
     pub fn has_saves(backup: &BackupDir) -> bool {
+        Self::has_ludusavi_saves(backup) || !crate::goldberg::saved(backup).is_empty()
+    }
+
+    fn has_ludusavi_saves(backup: &BackupDir) -> bool {
         backup.saves_dir().is_dir()
+    }
+
+    fn goldberg_count(&self) -> usize {
+        self.goldberg.as_ref().map_or(0, |g| g.folders().len())
     }
 }
 
@@ -897,36 +1034,133 @@ impl Step for SavesRestore {
     }
 
     fn space_needed(&self) -> Vec<SpaceNeed> {
-        let (Some(scan), Some(home)) = (&self.scan, std::env::var_os("USERPROFILE")) else {
-            return Vec::new();
-        };
-        let bytes = scan
-            .active()
-            .filter(|g| g.change != Change::Same)
-            .map(|g| g.bytes)
-            .sum();
-        vec![SpaceNeed {
-            path: PathBuf::from(home),
-            bytes,
-        }]
+        let mut needs = self
+            .goldberg
+            .as_ref()
+            .map(|g| g.space_needed())
+            .unwrap_or_default();
+        if let (Some(scan), Some(home)) = (&self.scan, std::env::var_os("USERPROFILE")) {
+            let bytes = scan
+                .active()
+                .filter(|g| g.change != Change::Same)
+                .map(|g| g.bytes)
+                .sum();
+            needs.push(SpaceNeed {
+                path: PathBuf::from(home),
+                bytes,
+            });
+        }
+        needs
     }
 
     fn preview(&mut self) -> Result<Preview> {
         if !Self::has_saves(&self.backup) {
             return Err(Error::msg("This backup has no game saves."));
         }
-        let Some(exe) = self.exe.clone() else {
-            return Ok(Preview {
-                summary: "Ludusavi is needed to restore game saves".into(),
-                items: ludusavi_missing_items(),
-            });
+        let goldberg = match &mut self.goldberg {
+            Some(step) => Some(step.preview()?),
+            None => None,
         };
+        let goldberg_note = (self.goldberg_count() > 0).then(|| {
+            let bytes = self
+                .goldberg
+                .iter()
+                .flat_map(|g| g.folders())
+                .map(|f| f.bytes)
+                .sum();
+            crate::goldberg::describe(self.goldberg_count(), bytes)
+        });
+        let mut items = Vec::new();
+        let mut summary = if !Self::has_ludusavi_saves(&self.backup) {
+            format!("Restore {}", goldberg_note.clone().unwrap_or_default())
+        } else if let Some(exe) = self.exe.clone() {
+            self.ludusavi_preview(&exe, &mut items)?
+        } else {
+            items.extend(ludusavi_missing_items());
+            "Ludusavi is needed to restore game saves".into()
+        };
+        if Self::has_ludusavi_saves(&self.backup)
+            && let Some(note) = goldberg_note
+        {
+            summary.push_str(&format!(" · {note}"));
+        }
+        if let Some(p) = goldberg {
+            items.extend(p.items);
+        }
+        Ok(Preview { summary, items })
+    }
+
+    fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
+        if !Self::has_saves(&self.backup) {
+            return Err(Error::msg("This backup has no game saves."));
+        }
+        // Goldberg first: plain copies that need no download.
+        let mut warnings = Vec::new();
+        if let Some(step) = &mut self.goldberg {
+            ctx.log(format!(
+                "restoring Goldberg emulator saves from {}",
+                self.backup.goldberg_dir().display()
+            ));
+            let report = step.run(ctx)?;
+            ctx.log(format!("Goldberg emulator saves: {}", report.summary));
+            warnings = report.warnings;
+            ctx.check_cancelled()?;
+        }
+        let goldberg_bytes: u64 = self
+            .goldberg
+            .iter()
+            .flat_map(|g| g.folders())
+            .map(|f| f.bytes)
+            .sum();
+
+        let result = if Self::has_ludusavi_saves(&self.backup) {
+            let exe = ensure_ludusavi(&mut self.exe, ctx)?;
+            ctx.check_cancelled()?;
+            ctx.progress(0.1, "Restoring game saves…");
+            ctx.log(format!(
+                "ludusavi restore ← {}",
+                self.backup.saves_dir().display()
+            ));
+            if let Some((old, new)) = &self.redirect {
+                ctx.log(format!("saves from {old} go to {new} (new user folder)"));
+            }
+            let (cmd, temp) = self.command(&exe, false)?;
+            let result = run_with_progress(cmd, ctx, None, 0, "Restoring");
+            drop(temp);
+            result?
+        } else {
+            SavesScan::default()
+        };
+        let games = result.count() + self.goldberg_count();
+        ctx.log(format!("restored {}", plural(games, "game")));
+        ctx.progress(1.0, "Done");
+        let mut report = StepReport::new(format!(
+            "{} restored · {}",
+            plural(games, "game"),
+            format_bytes(result.total_bytes() + goldberg_bytes)
+        ));
+        report.warnings = result.warnings.clone();
+        for game in result.failed() {
+            report.warnings.push(format!(
+                "{}: {}",
+                game.name,
+                game.errors.first().map(String::as_str).unwrap_or("failed")
+            ));
+        }
+        report.warnings.extend(warnings);
+        Ok(report)
+    }
+}
+
+impl SavesRestore {
+    /// Ludusavi's half of the preview, into an empty `items`; returns the
+    /// summary.
+    fn ludusavi_preview(&mut self, exe: &Path, items: &mut Vec<PreviewItem>) -> Result<String> {
         if self.scan.is_none() {
-            let (cmd, _temp) = self.command(&exe, true)?;
+            let (cmd, _temp) = self.command(exe, true)?;
             self.scan = Some(run_ludusavi(cmd, &AtomicBool::new(false))?);
         }
         let scan = self.scan.as_ref().expect("just set");
-        let mut items = Vec::new();
         if let Some((old, new)) = &self.redirect {
             items.push(PreviewItem::new(
                 ItemKind::Info,
@@ -976,51 +1210,12 @@ impl Step for SavesRestore {
                 ),
             );
         }
-        Ok(Preview {
-            summary: format!(
-                "Restore {} · {} replaced · {} up to date",
-                plural(add, "game"),
-                replace,
-                same
-            ),
-            items,
-        })
-    }
-
-    fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
-        if !Self::has_saves(&self.backup) {
-            return Err(Error::msg("This backup has no game saves."));
-        }
-        let exe = ensure_ludusavi(&mut self.exe, ctx)?;
-        ctx.check_cancelled()?;
-        ctx.progress(0.1, "Restoring game saves…");
-        ctx.log(format!(
-            "ludusavi restore ← {}",
-            self.backup.saves_dir().display()
-        ));
-        if let Some((old, new)) = &self.redirect {
-            ctx.log(format!("saves from {old} go to {new} (new user folder)"));
-        }
-        let (cmd, temp) = self.command(&exe, false)?;
-        let result = run_with_progress(cmd, ctx, None, 0, "Restoring");
-        drop(temp);
-        let result = result?;
-        ctx.log(format!("restored {}", plural(result.count(), "game")));
-        ctx.progress(1.0, "Done");
-        let mut report = StepReport::new(format!(
-            "{} restored · {}",
-            plural(result.count(), "game"),
-            format_bytes(result.total_bytes())
-        ));
-        report.warnings = result.warnings.clone();
-        for game in result.failed() {
-            report.warnings.push(format!(
-                "{}: {}",
-                game.name,
-                game.errors.first().map(String::as_str).unwrap_or("failed")
-            ));
-        }
-        Ok(report)
+        Ok(format!(
+            "Restore {} · {} replaced · {} up to date",
+            plural(add, "game"),
+            replace,
+            same
+        ))
     }
 }
 
@@ -1181,6 +1376,7 @@ mod tests {
             backup: BackupDir::new("."),
             exe: Some(PathBuf::from("ludusavi.exe")),
             scan: Some(parse_api(BACKUP_PREVIEW).unwrap()),
+            goldberg: Some(Vec::new()),
             left_out: Vec::new(),
         };
         assert_eq!(step.chosen_games(), None, "nothing left out: back up all");

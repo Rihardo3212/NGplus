@@ -100,6 +100,8 @@ struct Before {
 #[derive(Clone)]
 struct SavesInfo {
     has_ludusavi: bool,
+    /// How many of `games` are Goldberg emulator saves.
+    goldberg: usize,
     /// (name, size) of every game found.
     games: Vec<(String, String)>,
     /// (name, bytes) for the totals.
@@ -647,11 +649,15 @@ fn scan(ui: &AppWindow) {
             let mut step = SavesBackup::new(BackupDir::new("."));
             step.set_left_out(left_saves);
             let preview = step.preview().map_err(|e| e.to_string());
-            let active = || step.scan().into_iter().flat_map(|s| s.active());
+            let games = step.games();
             let info = SavesInfo {
                 has_ludusavi: step.has_ludusavi(),
-                games: active().map(|g| (g.name.clone(), g.describe())).collect(),
-                sizes: active().map(|g| (g.name.clone(), g.bytes)).collect(),
+                goldberg: step.goldberg_count(),
+                games: games
+                    .iter()
+                    .map(|g| (g.name.clone(), g.describe()))
+                    .collect(),
+                sizes: games.iter().map(|g| (g.name.clone(), g.bytes)).collect(),
             };
             put(&slot, step);
             let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -871,9 +877,17 @@ fn saves_only_card(c: &mut crate::CategoryCard, s: &Before) {
     match (&s.saves_preview, &s.saves_info) {
         (Some(Err(e)), _) => c.error = e.as_str().into(),
         (Some(Ok(_)), Some(info)) if !info.has_ludusavi => {
-            c.note = "Uses Ludusavi, a free game save tool. It is downloaded with winget \
-                      when the backup starts."
-                .into();
+            let mut note = String::from(
+                "Uses Ludusavi, a free game save tool. It is downloaded with winget \
+                 when the backup starts.",
+            );
+            if info.goldberg > 0 {
+                note.push_str(&format!(
+                    " {} found now.",
+                    plural(info.goldberg, "Goldberg emulator save")
+                ));
+            }
+            c.note = note.into();
         }
         (Some(Ok(_)), Some(info)) => {
             let chosen: Vec<&(String, u64)> = info
@@ -893,7 +907,12 @@ fn saves_only_card(c: &mut crate::CategoryCard, s: &Before) {
             c.chips = chips;
             c.more = more;
             let bytes: u64 = chosen.iter().map(|(_, b)| b).sum();
-            c.note = format!("{} · found by Ludusavi", format_bytes(bytes)).into();
+            let source = match (info.goldberg, info.sizes.len() - info.goldberg) {
+                (0, _) => "found by Ludusavi".to_string(),
+                (g, 0) => format!("{} from the Goldberg emulator", plural(g, "save")),
+                (g, _) => format!("found by Ludusavi · {g} from the Goldberg emulator"),
+            };
+            c.note = format!("{} · {source}", format_bytes(bytes)).into();
             c.can_open = !info.sizes.is_empty();
             if left > 0 {
                 add_warn(

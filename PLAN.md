@@ -100,6 +100,7 @@ newgame-plus/
 │  │     ├─ job.rs         # Step trait, plan/preview/run, progress events
 │  │     ├─ apps.rs        # winget export/import, non-winget app scan
 │  │     ├─ saves.rs       # Ludusavi CLI wrapper (--api JSON)
+│  │     ├─ goldberg.rs    # Goldberg Steam emulator saves (plain copies)
 │  │     ├─ folders.rs     # folder copy with progress
 │  │     ├─ tweaks.rs      # tweak engine: apply/undo for every tweak kind
 │  │     ├─ optimize.rs    # presets, debloat app list, restore point
@@ -159,6 +160,7 @@ Long jobs (winget, Ludusavi, copying) run on a **worker thread**. The worker sen
 │  ├─ winget.json         # output of `winget export`
 │  └─ manual.txt          # installed apps winget can't install (name, publisher, version)
 ├─ saves/                 # Ludusavi backup folder
+├─ goldberg/              # Goldberg emulator save folders + goldberg.toml
 ├─ folders/<name>/...     # copied custom folders
 ├─ settings/
 │  ├─ tweaks-applied.toml # which tweaks + previous values (for undo)
@@ -257,6 +259,7 @@ apps = [
 - **Restore:** `ludusavi restore --path <backup>\saves --api --force` (`--preview` first).
 - Copy `ludusavi.exe` into `tools/` during backup, so restoring saves works even before winget is ready.
 - Credit Ludusavi clearly in README and About screen.
+- **Goldberg Steam emulator saves** (`%APPDATA%\Goldberg SteamEmu Saves`, gbe_fork's `%APPDATA%\GSE Saves`; paths in `data/tools.toml`) aren't in Ludusavi's manifest. NewGame+ lists each app-ID folder (named from Ludusavi's manifest by Steam ID) and the emulator's `settings` folder in the same game list, copies them to `goldberg/`, and restores them with keep-both for files that differ.
 
 ### 5.3 Folders
 - Copy folders from the profile (plus ones the user adds in the UI) with progress, size estimate, and exclude patterns.

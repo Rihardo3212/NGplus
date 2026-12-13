@@ -12,6 +12,7 @@ pub mod elevate;
 pub mod elevate_pipe;
 pub mod error;
 pub mod folders;
+pub mod goldberg;
 pub mod hardware;
 pub mod health;
 pub mod host;

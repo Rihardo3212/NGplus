@@ -47,6 +47,10 @@ impl BackupDir {
     pub fn saves_dir(&self) -> PathBuf {
         self.root.join("saves")
     }
+    /// Goldberg Steam emulator saves, which Ludusavi doesn't cover.
+    pub fn goldberg_dir(&self) -> PathBuf {
+        self.root.join("goldberg")
+    }
     pub fn launchers_dir(&self) -> PathBuf {
         self.root.join("launchers")
     }

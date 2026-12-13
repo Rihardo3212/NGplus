@@ -8,6 +8,17 @@ winget_id = "mtkennerly.ludusavi"
 exe = "ludusavi.exe"
 homepage = "https://github.com/mtkennerly/ludusavi"
 
+[goldberg]
+# Save folders of the Goldberg Steam emulator: the original
+# ("Goldberg SteamEmu Saves") and gbe_fork ("GSE Saves", the default
+# saves_folder_name in its dll/local_storage.cpp). Each holds one folder per
+# Steam app ID plus a "settings" folder. Ludusavi's game list doesn't cover
+# them, so NewGame+ copies them itself. `label` tells the two apart in lists.
+folders = [
+    { label = "Goldberg", path = '%APPDATA%\Goldberg SteamEmu Saves' },
+    { label = "GSE", path = '%APPDATA%\GSE Saves' },
+]
+
 [links]
 # Microsoft's page with the Windows 11 ISO and the Media Creation Tool.
 windows_download = "https://www.microsoft.com/software-download/windows11"

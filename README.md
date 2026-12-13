@@ -35,7 +35,7 @@ NewGame+ turns it into two steps:
 | | Feature | How |
 |---|---|---|
 | 📦 | **Apps** | Everything [winget](https://learn.microsoft.com/windows/package-manager/) can reinstall, plus a list of apps you need to install by hand |
-| 🎮 | **Game saves** | Save files for 10,000+ games, found and restored by [Ludusavi](https://github.com/mtkennerly/ludusavi) |
+| 🎮 | **Game saves** | Save files for 10,000+ games, found and restored by [Ludusavi](https://github.com/mtkennerly/ludusavi), plus Goldberg Steam emulator saves |
 | 🕹️ | **Game folders** | Games on other drives don't need downloading again: Epic installs are re-linked for you, and Steam and GOG get step-by-step instructions for each folder |
 | 📁 | **Folders** | Any folders you pick, with exclude patterns; paths work for any username |
 | ⚙️ | **Settings** | Dark mode, file extensions, taskbar alignment, mouse acceleration, the Sticky Keys pop-up and more, re-applied after the reset |
@@ -85,6 +85,7 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 10 | Driver apps via winget, scheduled health checks, community profiles, more tweaks | ✅ Done (v0.11.0) |
 | 11 | One admin prompt per job, small screens (1024×768), scrolling and layout fixes | ✅ Done (v0.12.0) |
 | 12 | Choose single apps, game saves and settings to leave out, with warnings | ✅ Done (v0.13.0) |
+| 13 | Goldberg Steam emulator saves backed up and restored | ✅ Done (v0.15.0) |
 
 The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design/).
 

@@ -156,7 +156,7 @@ pub fn scan(root: &Path, exclude: &GlobSet) -> FolderScan {
 }
 
 /// Whether `target` already holds the same file (same size and time).
-fn same_file(target: &Path, entry: &FileEntry) -> bool {
+pub(crate) fn same_file(target: &Path, entry: &FileEntry) -> bool {
     match std::fs::metadata(target) {
         Ok(m) => {
             m.len() == entry.size
@@ -252,7 +252,7 @@ fn remove_temp(temp: &Path) -> std::io::Result<()> {
 }
 
 /// A folder name that is safe as a directory name and unique in `taken`.
-fn backup_dir_name(name: &str, taken: &mut BTreeSet<String>) -> String {
+pub(crate) fn backup_dir_name(name: &str, taken: &mut BTreeSet<String>) -> String {
     let base: String = name
         .chars()
         .map(|c| {
@@ -278,10 +278,9 @@ fn backup_dir_name(name: &str, taken: &mut BTreeSet<String>) -> String {
     name
 }
 
-/// Copies files with byte-based progress. Returns (copied, skipped, errors).
 /// One file to copy. `keep_existing`: a different file is already at `to`
 /// and is kept under a new name (see [`replace_keeping`]).
-struct CopyJob {
+pub(crate) struct CopyJob {
     from: PathBuf,
     to: PathBuf,
     entry: FileEntry,
@@ -289,7 +288,7 @@ struct CopyJob {
 }
 
 impl CopyJob {
-    fn new(from: PathBuf, to: PathBuf, entry: FileEntry) -> Self {
+    pub(crate) fn new(from: PathBuf, to: PathBuf, entry: FileEntry) -> Self {
         CopyJob {
             from,
             to,
@@ -300,11 +299,13 @@ impl CopyJob {
 }
 
 /// Copies the files; returns how many were copied, how many existing files
-/// were kept under a new name, and the errors.
-fn copy_all(
+/// were kept under a new name, and the errors. Progress runs across `span`
+/// of the step's bar.
+pub(crate) fn copy_all(
     ctx: &StepContext,
     jobs: &[CopyJob],
     label: &str,
+    span: (f32, f32),
 ) -> Result<(usize, usize, Vec<String>)> {
     let total: u64 = jobs.iter().map(|j| j.entry.size).sum::<u64>().max(1);
     let mut done_bytes = 0u64;
@@ -316,7 +317,7 @@ fn copy_all(
         ctx.check_cancelled()?;
         if i % 25 == 0 {
             ctx.progress(
-                done_bytes as f32 / total as f32,
+                span.0 + (span.1 - span.0) * (done_bytes as f32 / total as f32),
                 format!(
                     "{label} · {} of {}",
                     format_bytes(done_bytes),
@@ -344,7 +345,7 @@ fn copy_all(
     Ok((copied, kept, errors))
 }
 
-fn error_summary(errors: &[String]) -> Vec<String> {
+pub(crate) fn error_summary(errors: &[String]) -> Vec<String> {
     let mut out: Vec<String> = errors.iter().take(5).cloned().collect();
     if errors.len() > 5 {
         out.push(format!(
@@ -519,7 +520,7 @@ impl Step for FoldersBackup {
             plural(jobs.len(), "file"),
             unchanged
         ));
-        let (copied, _, errors) = copy_all(ctx, &jobs, "Copying folders")?;
+        let (copied, _, errors) = copy_all(ctx, &jobs, "Copying folders", (0.0, 1.0))?;
 
         crate::error::write_toml(
             base.join("folders.toml"),
@@ -593,25 +594,47 @@ struct RestorePlan {
 
 /// After reset: copies folders back to where they came from.
 pub struct FoldersRestore {
-    backup: BackupDir,
+    /// The folder holding the copies (`<backup>\folders`).
+    source: PathBuf,
     folders: Vec<SavedFolder>,
     conflict: Conflict,
     /// What the last preview found would be written, per folder.
     planned: Vec<SpaceNeed>,
+    /// Progress text and the part of the step's bar the copying uses.
+    label: String,
+    span: (f32, f32),
 }
 
 impl FoldersRestore {
     pub fn new(backup: BackupDir, folders: Vec<SavedFolder>, conflict: Conflict) -> Self {
+        Self::from_dir(backup.folders_dir(), folders, conflict)
+    }
+
+    /// Restores copies kept in `source` instead of `<backup>\folders`.
+    pub fn from_dir(source: PathBuf, folders: Vec<SavedFolder>, conflict: Conflict) -> Self {
         FoldersRestore {
-            backup,
+            source,
             folders,
             conflict,
             planned: Vec::new(),
+            label: "Restoring folders".into(),
+            span: (0.0, 1.0),
         }
     }
 
+    /// Progress text and range, when this runs as part of another step.
+    pub(crate) fn progress_as(mut self, label: &str, span: (f32, f32)) -> Self {
+        self.label = label.into();
+        self.span = span;
+        self
+    }
+
+    pub(crate) fn folders(&self) -> &[SavedFolder] {
+        &self.folders
+    }
+
     fn plan(&self, folder: &SavedFolder) -> RestorePlan {
-        let source = self.backup.folders_dir().join(&folder.dir);
+        let source = self.source.join(&folder.dir);
         let target = folder.target();
         let mut plan = RestorePlan::default();
         for f in scan(&source, &GlobSet::empty()).files {
@@ -721,8 +744,10 @@ impl Step for FoldersRestore {
                 }
             }
         }
-        let (copied, kept_aside, errors) = copy_all(ctx, &jobs, "Restoring folders")?;
-        ctx.progress(1.0, "Done");
+        let (copied, kept_aside, errors) = copy_all(ctx, &jobs, &self.label, self.span)?;
+        if self.span.1 >= 1.0 {
+            ctx.progress(1.0, "Done");
+        }
         let mut report = StepReport::new(format!(
             "{} restored · {} already there · {} left as they were",
             plural(copied, "file"),
@@ -940,7 +965,7 @@ mod tests {
         let cancel = std::sync::atomic::AtomicBool::new(true);
         let log = crate::job::JobLog::none();
         let ctx = StepContext::new(0, &tx, &cancel, &log);
-        assert!(copy_all(&ctx, &jobs, "x").is_err(), "cancelled");
+        assert!(copy_all(&ctx, &jobs, "x", (0.0, 1.0)).is_err(), "cancelled");
         for name in ["a.txt", "b.txt", "c.txt"] {
             assert_eq!(fs::read_to_string(target.join(name)).unwrap(), "mine");
         }
