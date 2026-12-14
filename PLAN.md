@@ -356,6 +356,7 @@ NewGame+ never reinstalls Windows itself. After a successful backup it shows a *
    - Show the ISO's Windows version/build (read with `dism /Get-WimInfo`) so the user knows whether it's current.
    - **Mount & start setup:** `Mount-DiskImage` (PowerShell) → run `setup.exe` from the mounted drive.
    - Big reminder before starting: in setup choose **Change what to keep → Nothing**.
+   - **Reinstall from an ISO… (optional):** the Prepare USB answer file for this route. `setup.exe /unattend` doesn't apply when setup runs from Windows (Microsoft's command-line docs), so the file goes to `%WINDIR%\Panther\Unattend\Unattend.xml`, which setup reads only on such "downlevel" runs. NewGame+ copies itself to the backup drive for the answer file's specialize command, then starts setup.exe with no options; what to keep stays the user's choice (`/Auto Clean` would choose for them and can't be combined with an answer file).
 2. **Reset this PC** (no ISO needed)
    - Button opens `ms-settings:recovery`. Steps shown: *Reset PC → Remove everything → Cloud download*.
    - **Warning in big letters:** leave **"Delete files from all drives"** OFF, because the backup lives on another drive.

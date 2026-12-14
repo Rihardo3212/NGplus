@@ -7,6 +7,22 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+### Added
+- **Reinstall from an ISO** on *Ready to reset* (and `ngplus iso-setup`):
+  Windows setup started from a mounted ISO inside Windows now also skips
+  the Microsoft account, network and privacy screens, makes a local
+  account with the name you pick, and opens NewGame+ at the first sign-in,
+  like Prepare USB does for a setup USB. Until now that route never used
+  the answer file, so setup asked for a Microsoft account. Microsoft's
+  setup docs say `/unattend` doesn't apply when setup.exe is started from
+  Windows, so NewGame+ puts the same answer file in
+  `C:\Windows\Panther\Unattend` (one admin prompt; an answer file already
+  there is renamed and put back on remove), copies itself to the backup
+  drive for setup to find, and starts setup.exe with no options. You still
+  choose what to keep in setup (pick Nothing; the old Windows goes to
+  `C:\Windows.old`). **Remove the answer file** takes it away again if you
+  change your mind before setup restarts the PC.
+
 ## [0.16.0] - 2026-12-14
 
 ### Added

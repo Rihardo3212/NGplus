@@ -95,3 +95,68 @@ second DVD drive:
    `diskpart` and `list volume` should show `NGPLUS`. After rebuilding the
    ISO, Hyper-V can list its path while the drive says "No Media"; set the
    drive's path again.
+
+## Test Reinstall from an ISO
+
+This is the route where Windows setup runs from a mounted ISO *inside*
+Windows (the "From an ISO" card on **Ready to reset**). NewGame+ puts the
+answer file in `C:\Windows\Panther\Unattend\Unattend.xml` and copies itself
+to the backup drive. Run it inside the VM only; never on your own PC.
+
+1. Start from the **fresh** checkpoint, with the VM off. In an admin
+   PowerShell on the host, make a second disk to act as the backup drive,
+   with the Windows ISO *file* and `ngplus.exe` on it (the ISO card works
+   with an `.iso` file, which it mounts itself), then give it to the VM:
+
+   ```powershell
+   $vhd = "$env:PUBLIC\Documents\NGplus-backup.vhdx"
+   New-VHD -Path $vhd -SizeBytes 20GB -Dynamic | Out-Null
+   $disk = Mount-VHD -Path $vhd -Passthru | Initialize-Disk -PartitionStyle GPT -PassThru
+   $vol = $disk | New-Partition -UseMaximumSize -AssignDriveLetter | Format-Volume -FileSystem NTFS -NewFileSystemLabel Backup
+   Copy-Item "$HOME\Downloads\Win11_English_x64.iso", .\target\release\ngplus.exe "$($vol.DriveLetter):\"
+   Dismount-VHD -Path $vhd
+   Add-VMHardDiskDrive -VMName NewGamePlus-Test -Path $vhd
+   ```
+
+   In the VM the disk shows up as `D:` (if not, give it that letter in
+   Disk Management).
+2. Run `D:\ngplus.exe` and a small **Before reset** backup to `D:` (one
+   folder is enough) so it ends on **Ready to reset**. The ISO card finds
+   the ISO on `D:`.
+3. Type an account name (e.g. `tester`) and click **Reinstall from an
+   ISO…**. Check the preview: it lists
+   `C:\Windows\Panther\Unattend\Unattend.xml` (admin),
+   `D:\NewGamePlus-setup\ngplus.exe`, starting setup.exe with no options,
+   and the reminder to choose **Change what to keep → Nothing**. Nothing
+   is written yet (`Test-Path C:\Windows\Panther\Unattend` is `False`).
+4. **Start setup**: Windows asks for admin permission once, then setup
+   opens. Optional first: close setup, check **Remove the answer file**
+   takes the file and `D:\NewGamePlus-setup` away again, then start over.
+5. In setup choose **Change what to keep → Nothing** and install.
+6. **Offline run** (the user's real reset hit "Oops, you've lost internet
+   connection"): before setup restarts the VM, disconnect its network
+   (Hyper-V Manager > Settings > Network Adapter > Virtual switch: Not
+   connected, or `Disconnect-VMNetworkAdapter -VMName NewGamePlus-Test`).
+   Do the test once offline and once online (revert to **fresh** between).
+7. Check that:
+   - OOBE shows no network page, no Microsoft account sign-in, no account
+     page and no privacy ("Express settings") page, offline as well as
+     online,
+   - Windows signs in to `tester` by itself without a password, only once,
+   - `NewGame+.exe` is on the desktop and NewGame+ opens on **After
+     reset**,
+   - `C:\Windows.old` holds the old Windows, and `D:` still has the backup.
+
+   If OOBE still asks for an account, look in
+   `C:\Windows.old\Windows\Panther\setupact.log` and
+   `C:\$WINDOWS.~BT\Sources\Panther\setupact.log` (if still there) for
+   `UnattendSearch` and `Unattend.xml`, and check whether the new
+   `C:\Windows\Panther\unattend.xml` is NewGame+'s.
+
+The command line does the same:
+
+```powershell
+.\ngplus.exe iso-setup --account tester --copy-to D: --preview
+.\ngplus.exe iso-setup --account tester --copy-to D:
+.\ngplus.exe iso-setup --remove --copy-to D:
+```
