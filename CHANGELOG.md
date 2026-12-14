@@ -9,7 +9,15 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [0.16.0] - 2026-12-14
 
+### Added
+- Debloat & Optimize: "No promoted apps from the cloud" (Recommended) turns
+  on the "Turn off cloud optimized content" policy, so Windows stops
+  pinning Microsoft's promoted apps (WhatsApp, LinkedIn, Adobe Express and
+  the like) to Start. Pins that are already there stay until unpinned.
+- WhatsApp can be removed in Custom.
+
 ### Changed
+- The Recommended preset now removes Outlook (new); it was Custom only.
 - After reset installs apps behind the job's single admin prompt: winget
   runs in NewGame+'s admin helper, so installers no longer each ask for
   admin rights (20+ prompts on a big app list). Apps whose winget manifest

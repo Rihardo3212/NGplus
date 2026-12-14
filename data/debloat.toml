@@ -91,6 +91,13 @@ preset = "recommended"
 store_id = "9WZDNCRFJ4Q7"
 
 [[app]]
+# Pinned to Start as a promoted app on fresh installs; installed once clicked.
+id = "5319275A.WhatsAppDesktop"
+name = "WhatsApp"
+preset = "custom"
+store_id = "9NKSQGP7F2NH"
+
+[[app]]
 id = "Microsoft.WindowsMaps"
 name = "Maps"
 preset = "recommended"
@@ -105,7 +112,8 @@ store_id = "XP8BT8DW290MPQ"
 [[app]]
 id = "Microsoft.OutlookForWindows"
 name = "Outlook (new)"
-preset = "custom"
+# Preinstalled on fresh Windows 11; people who use it get it back with Undo.
+preset = "recommended"
 store_id = "9NRX63209R7B"
 
 [[app]]

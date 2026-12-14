@@ -263,6 +263,22 @@ name = "DisableTailoredExperiencesWithDiagnosticData"
 on = 1
 
 [[tweak]]
+id = "cloud_content_off"
+name = "No promoted apps from the cloud"
+description = "Windows stops adding Microsoft's promoted apps and content (pins like WhatsApp, LinkedIn or Adobe Express that download when clicked) and uses its plain default content instead. Pins already in Start stay until you unpin them."
+category = "privacy"
+preset = "recommended"
+restart = "explorer"
+min_build = 18363
+verified = "Policy \"Turn off cloud optimized content\" (CloudContent.admx, policy DisableCloudOptimizedContent, class Machine, supportedOn Windows 10 1909 / RS7). Read from C:\\Windows\\PolicyDefinitions on build 26300."
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableCloudOptimizedContent"
+on = 1
+
+[[tweak]]
 id = "feedback_notifications_off"
 name = "No feedback requests"
 description = "Windows stops asking for feedback in notifications."
