@@ -18,6 +18,7 @@ pub mod health;
 pub mod host;
 pub mod job;
 pub mod launchers;
+pub mod live;
 pub mod optimize;
 pub mod os;
 pub mod paths;

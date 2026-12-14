@@ -15,6 +15,12 @@
 #
 # Restart: "none", "explorer" (sign out or restart Explorer to see it) or
 # "reboot".
+#
+# Refresh: "mouse", "sticky_keys" or "theme" tells running Windows about the
+# new values right after they're written (SystemParametersInfo or the
+# WM_SETTINGCHANGE broadcast the Settings app sends), so no sign-out is
+# needed. If that fails, NewGame+ asks to sign out instead. `restart` is
+# what's still needed after a refresh.
 
 # --- Appearance ------------------------------------------------------------
 
@@ -23,7 +29,10 @@ id = "dark_mode"
 name = "Dark mode"
 description = "Dark colors for Windows and apps."
 category = "appearance"
+# Taskbar, Start and newly opened windows switch at once; windows that were
+# already open may keep some light parts until Explorer restarts.
 restart = "explorer"
+refresh = "theme"
 min_build = 22000
 verified = "Mirrors Settings > Personalization > Colors > Choose your mode. Read on build 26300."
 
@@ -143,14 +152,15 @@ off = 1
 # These are the values SystemParametersInfo saves to the user profile.
 # Checked 2026-11-30 in Windows Sandbox (build 26100): SPI_SETMOUSE and
 # SPI_SETSTICKYKEYS with SPIF_UPDATEINIFILE changed exactly these values.
-# Windows reads them at sign-in.
+# Windows reads them at sign-in; `refresh` hands them to Windows right away.
 
 [[tweak]]
 id = "mouse_acceleration_off"
 name = "No mouse acceleration"
 description = "The pointer moves the same distance however fast you move the mouse (\"Enhance pointer precision\" off). Many players prefer it for aiming."
 category = "input"
-restart = "reboot"
+restart = "none"
+refresh = "mouse"
 min_build = 10240
 verified = "SPI_SETMOUSE (https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-systemparametersinfoa) takes two thresholds and the acceleration; acceleration 0 turns off the doubling described at https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-mouse_event. Saved as these REG_SZ values (defaults 1, 6, 10), checked on build 26100."
 
@@ -180,7 +190,8 @@ id = "sticky_keys_shortcut_off"
 name = "No Sticky Keys pop-up from Shift"
 description = "Pressing Shift five times (easy to do in games) no longer asks to turn on Sticky Keys. Sticky Keys itself stays available in Settings > Accessibility."
 category = "input"
-restart = "reboot"
+restart = "none"
+refresh = "sticky_keys"
 min_build = 10240
 verified = "Clears SKF_HOTKEYACTIVE (0x4) from the STICKYKEYS flags (https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-stickykeys). SPI_SETSTICKYKEYS saves them as the REG_SZ Flags value: default 510, 506 without the shortcut, checked on build 26100."
 

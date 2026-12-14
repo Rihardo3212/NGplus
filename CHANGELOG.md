@@ -7,6 +7,24 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
+### Changed
+- After reset installs apps behind the job's single admin prompt: winget
+  runs in NewGame+'s admin helper, so installers no longer each ask for
+  admin rights (20+ prompts on a big app list). Apps whose winget manifest
+  forbids admin installs are installed normally instead. If the prompt is
+  declined, installs go on the old way.
+- "No mouse acceleration" and "No Sticky Keys pop-up from Shift" take
+  effect at once; no restart needed any more. Dark mode switches the
+  taskbar, Start and new windows at once; windows that were already open
+  still need a sign-out to look right.
+
+### Fixed
+- On a fresh Windows, every app install could fail with "Data required by
+  the source is missing" while winget was still setting itself up. NewGame+
+  now updates winget's sources and tries once more.
+
 ## [0.15.0] - 2026-12-13
 
 ### Added

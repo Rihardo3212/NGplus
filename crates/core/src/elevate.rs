@@ -2,13 +2,18 @@
 //! time a job needs admin rights it starts itself once more, elevated
 //! (`ngplus.exe elevated-session <pipe> <pid>`), and Windows shows its usual
 //! UAC prompt. That helper stays for the rest of the job and does the admin
-//! parts of every step, so one job asks once. It talks to the app over a
-//! private named pipe (see [`crate::elevate_pipe`]) and exits when the job
-//! ends.
+//! parts of every step, so one job asks once. That includes app installs:
+//! winget runs in the helper, so installers get admin rights from it instead
+//! of each showing their own prompt. It talks to the app over a private
+//! named pipe (see [`crate::elevate_pipe`]) and exits when the job ends.
+//!
+//! The protocol is one JSON request per line, answered by one JSON line.
+//! While a request runs, the app may send [`CANCEL`] to stop it.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +48,17 @@ pub enum Action {
     HealthUndo {
         undo: crate::health::Undo,
     },
+    /// `winget install` (see [`crate::apps::install_package`]). The answer's
+    /// message is the [`crate::apps::InstallOutcome`], as JSON.
+    InstallApp {
+        id: String,
+        #[serde(default)]
+        source: String,
+    },
 }
+
+/// The line that stops the request the helper is working on.
+pub const CANCEL: &str = "cancel";
 
 impl Action {
     pub fn describe(&self) -> String {
@@ -54,6 +69,7 @@ impl Action {
             Action::RemoveProvisionedApp { id } => format!("remove {id} for new users"),
             Action::HealthFix { fix } => fix.describe(),
             Action::HealthUndo { .. } => "undo a PC Health change".into(),
+            Action::InstallApp { id, .. } => format!("install {id}"),
         }
     }
 }
@@ -118,11 +134,17 @@ pub fn perform(host: &mut Host, job: &ElevatedJob) -> Result<ElevatedResult> {
         Some(sid) => current_user_sid().is_some_and(|me| !me.eq_ignore_ascii_case(sid)),
         None => false,
     };
-    perform_as(host, job, other_account)
+    perform_as(host, job, other_account, &AtomicBool::new(false))
 }
 
 /// [`perform`], told whether the elevated account differs from the user's.
-fn perform_as(host: &mut Host, job: &ElevatedJob, other_account: bool) -> Result<ElevatedResult> {
+/// `cancel` stops an app install.
+fn perform_as(
+    host: &mut Host,
+    job: &ElevatedJob,
+    other_account: bool,
+    cancel: &AtomicBool,
+) -> Result<ElevatedResult> {
     let mut journal = Journal::load(&job.journal)?;
     let mut out = ElevatedResult::default();
     for action in &job.actions {
@@ -144,7 +166,7 @@ fn perform_as(host: &mut Host, job: &ElevatedJob, other_account: bool) -> Result
                 Err(Error::msg(OTHER_ACCOUNT))
             }
             Action::UndoTweak { id } => tweaks::undo(host, &mut journal, id).and_then(|found| {
-                if found {
+                if found.is_some() {
                     Ok(String::new())
                 } else {
                     Err(Error::msg(format!("{id} isn't in the undo list")))
@@ -171,9 +193,13 @@ fn perform_as(host: &mut Host, job: &ElevatedJob, other_account: bool) -> Result
                 serde_json::to_string(&undo).map_err(|e| Error::msg(e.to_string()))
             }),
             Action::HealthUndo { undo } => undo.apply(host.health.as_mut()).map(|_| String::new()),
+            Action::InstallApp { id, source } => crate::apps::install_package(id, source, cancel)
+                .and_then(|o| serde_json::to_string(&o).map_err(|e| Error::msg(e.to_string()))),
         };
         // Save after every action, so undo information is never lost.
-        journal.save(&job.journal)?;
+        if !matches!(action, Action::InstallApp { .. }) {
+            journal.save(&job.journal)?;
+        }
         out.results.push(ActionResult {
             action: action.describe(),
             ok: result.is_ok(),
@@ -187,30 +213,55 @@ fn perform_as(host: &mut Host, job: &ElevatedJob, other_account: bool) -> Result
 }
 
 /// The helper's loop: one JSON request per line in, one JSON result per
-/// line out, until the app closes the pipe.
+/// line out, until the app closes the pipe. A thread reads the pipe, so a
+/// [`CANCEL`] line (or the app going away) stops the running request.
 pub fn serve(
-    mut reader: impl BufRead,
+    reader: impl BufRead + Send + 'static,
     mut writer: impl Write,
     host: &mut Host,
     other_account: impl Fn(&ElevatedJob) -> bool,
 ) -> Result<()> {
+    use std::sync::Arc;
     let io = |e: std::io::Error| Error::msg(format!("admin helper pipe: {e}"));
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line).map_err(io)? == 0 {
-            return Ok(());
-        }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let closed = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::channel::<std::io::Result<String>>();
+    {
+        let (cancel, closed) = (cancel.clone(), closed.clone());
+        let mut reader = reader;
+        std::thread::spawn(move || {
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) if line.trim() == CANCEL => cancel.store(true, Ordering::SeqCst),
+                    Ok(_) => {
+                        if tx.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        break;
+                    }
+                }
+            }
+            closed.store(true, Ordering::SeqCst);
+            cancel.store(true, Ordering::SeqCst);
+        });
+    }
+    for line in rx {
+        let line = line.map_err(io)?;
         let result = match serde_json::from_str::<ElevatedJob>(line.trim()) {
-            Ok(job) => {
-                perform_as(host, &job, other_account(&job)).unwrap_or_else(|e| ElevatedResult {
+            Ok(job) => perform_as(host, &job, other_account(&job), &cancel).unwrap_or_else(|e| {
+                ElevatedResult {
                     results: vec![ActionResult {
                         action: "admin job".into(),
                         ok: false,
                         message: e.to_string(),
                     }],
-                })
-            }
+                }
+            }),
             Err(e) => ElevatedResult {
                 results: vec![ActionResult {
                     action: "admin job".into(),
@@ -219,10 +270,16 @@ pub fn serve(
                 }],
             },
         };
+        // A cancel that came in during (or just after) this request was for
+        // it; the next one starts fresh unless the app is gone.
+        if !closed.load(Ordering::SeqCst) {
+            cancel.store(false, Ordering::SeqCst);
+        }
         let text = serde_json::to_string(&result).map_err(|e| Error::msg(e.to_string()))?;
         writeln!(writer, "{text}").map_err(io)?;
         writer.flush().map_err(io)?;
     }
+    Ok(())
 }
 
 /// Entry point of `ngplus.exe elevated-session <pipe> <pid>`.
@@ -237,16 +294,31 @@ pub fn run_session(pipe: &str, parent_pid: u32) -> Result<()> {
     })
 }
 
+fn stopped(e: std::io::Error) -> Error {
+    Error::msg(format!("the admin helper stopped ({e})"))
+}
+
 /// The app's side of one request: sends it and reads the answer.
+#[cfg(test)]
 fn exchange(
     reader: &mut impl BufRead,
     writer: &mut impl Write,
     job: &ElevatedJob,
 ) -> Result<ElevatedResult> {
-    let stopped = |e: std::io::Error| Error::msg(format!("the admin helper stopped ({e})"));
+    send(writer, job)?;
+    receive(reader)
+}
+
+fn send(writer: &mut impl Write, job: &ElevatedJob) -> Result<()> {
     let text = serde_json::to_string(job).map_err(|e| Error::msg(e.to_string()))?;
-    writeln!(writer, "{text}").map_err(stopped)?;
-    writer.flush().map_err(stopped)?;
+    // One write, so a cancel line from another thread can't land inside it.
+    writer
+        .write_all(format!("{text}\n").as_bytes())
+        .map_err(stopped)?;
+    writer.flush().map_err(stopped)
+}
+
+fn receive(reader: &mut impl BufRead) -> Result<ElevatedResult> {
     let mut line = String::new();
     if reader.read_line(&mut line).map_err(stopped)? == 0 {
         return Err(Error::msg("the admin helper stopped"));
@@ -278,6 +350,16 @@ pub fn end_session() {
 /// call in a job asks Windows for permission (UAC); later calls in the same
 /// job reuse the helper. Fails if the prompt is declined.
 pub fn run_elevated(actions: Vec<Action>, journal: &std::path::Path) -> Result<ElevatedResult> {
+    run_elevated_with(actions, journal, None)
+}
+
+/// [`run_elevated`]; when `cancel` becomes true while the helper works, it
+/// is told to stop.
+pub fn run_elevated_with(
+    actions: Vec<Action>,
+    journal: &std::path::Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<ElevatedResult> {
     let job = ElevatedJob {
         journal: journal.to_path_buf(),
         actions,
@@ -301,7 +383,30 @@ pub fn run_elevated(actions: Vec<Action>, journal: &std::path::Path) -> Result<E
     let Some(helper) = s.helper.as_mut() else {
         return Err(Error::msg("the admin helper isn't running"));
     };
-    let result = exchange(&mut helper.reader, &mut helper.writer, &job);
+    let result = match cancel {
+        None => send(&mut helper.writer, &job).and_then(|()| receive(&mut helper.reader)),
+        Some(cancel) => {
+            let mut cancel_pipe = helper.writer.try_clone().map_err(stopped)?;
+            send(&mut helper.writer, &job).and_then(|()| {
+                let done = AtomicBool::new(false);
+                std::thread::scope(|s| {
+                    s.spawn(|| {
+                        while !done.load(Ordering::SeqCst) {
+                            if cancel.load(Ordering::SeqCst) {
+                                let _ = cancel_pipe.write_all(format!("{CANCEL}\n").as_bytes());
+                                let _ = cancel_pipe.flush();
+                                return;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                        }
+                    });
+                    let answer = receive(&mut helper.reader);
+                    done.store(true, Ordering::SeqCst);
+                    answer
+                })
+            })
+        }
+    };
     if result.is_err() {
         // It's gone; the next call starts a new one.
         s.helper = None;
@@ -322,10 +427,15 @@ mod tests {
             actions: vec![
                 Action::ApplyTweak { id: "a".into() },
                 Action::UndoTweak { id: "b".into() },
+                Action::InstallApp {
+                    id: "Valve.Steam".into(),
+                    source: "winget".into(),
+                },
             ],
         };
         let text = toml::to_string(&job).unwrap();
         assert!(text.contains("kind = \"apply_tweak\""));
+        assert!(text.contains("kind = \"install_app\""));
         assert_eq!(toml::from_str::<ElevatedJob>(&text).unwrap(), job);
     }
 
@@ -383,6 +493,9 @@ mod tests {
         // Two requests on one helper: one prompt per job.
         let first = exchange(&mut reader, &mut req_w, &job("taskbar_left")).unwrap();
         assert!(first.results[0].ok, "{first:?}");
+        // A late cancel gets no answer of its own and doesn't stop the next
+        // request.
+        writeln!(req_w, "{CANCEL}").unwrap();
         let second = exchange(&mut reader, &mut req_w, &job("nope")).unwrap();
         assert!(!second.results[0].ok);
         // A broken request gets an answer, not a dead helper.
@@ -430,7 +543,7 @@ mod tests {
             ],
         };
         let mut host = Host::fake();
-        let result = perform_as(&mut host, &job, true).unwrap();
+        let result = perform_as(&mut host, &job, true, &AtomicBool::new(false)).unwrap();
         let ok: Vec<bool> = result.results.iter().map(|r| r.ok).collect();
         assert_eq!(ok, [false, true], "{result:?}");
         assert!(result.results[0].message.contains("different account"));
@@ -446,7 +559,7 @@ mod tests {
         );
 
         // The same account: applied, and undone the same way.
-        let result = perform_as(&mut host, &job, false).unwrap();
+        let result = perform_as(&mut host, &job, false, &AtomicBool::new(false)).unwrap();
         assert!(result.results[0].ok, "{result:?}");
         let undo = ElevatedJob {
             actions: vec![Action::UndoTweak {
@@ -454,9 +567,9 @@ mod tests {
             }],
             ..job.clone()
         };
-        let result = perform_as(&mut host, &undo, true).unwrap();
+        let result = perform_as(&mut host, &undo, true, &AtomicBool::new(false)).unwrap();
         assert!(!result.results[0].ok, "{result:?}");
-        let result = perform_as(&mut host, &undo, false).unwrap();
+        let result = perform_as(&mut host, &undo, false, &AtomicBool::new(false)).unwrap();
         assert!(result.results[0].ok, "{result:?}");
     }
 

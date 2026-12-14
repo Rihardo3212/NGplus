@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
@@ -686,13 +687,26 @@ pub(crate) const INSTALLED_NEEDS_RESTART: [i32; 4] =
 /// while, so this is generous.
 const INSTALL_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(45 * 60);
 
+/// winget refuses to run the installer with admin rights: the package's
+/// manifest says so (INSTALLER_PROHIBITS_ELEVATION), or it is a user-scope
+/// package admin may not touch (ADMIN_CONTEXT_ACTION_PROHIBITED).
+pub(crate) const NOT_AS_ADMIN: [i32; 2] = [0x8A15_0056_u32 as i32, 0x8A15_007D_u32 as i32];
+
+/// SOURCE_DATA_MISSING: winget's package list isn't there yet (seen right
+/// after the first sign-in on a fresh Windows, while App Installer is still
+/// setting itself up). `winget source update` fixes it.
+const SOURCE_DATA_MISSING: i32 = 0x8A15_000F_u32 as i32;
+
 /// How one app install ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InstallOutcome {
     Installed,
     /// Installed, but Windows needs a restart to finish it.
     InstalledNeedsRestart,
     AlreadyInstalled,
+    /// The package must not be installed with admin rights; install it
+    /// without them.
+    NotAsAdmin,
     Failed(String),
 }
 
@@ -703,6 +717,7 @@ fn outcome_for(code: Option<i32>, last_line: &str) -> InstallOutcome {
             InstallOutcome::InstalledNeedsRestart
         }
         Some(code) if ALREADY_INSTALLED.contains(&code) => InstallOutcome::AlreadyInstalled,
+        Some(code) if NOT_AS_ADMIN.contains(&code) => InstallOutcome::NotAsAdmin,
         Some(code) => InstallOutcome::Failed(if last_line.is_empty() {
             format!("winget exit code 0x{:08X}", code as u32)
         } else {
@@ -742,36 +757,75 @@ impl AppsRestore {
         })
     }
 
-    fn install_one(app: &SavedApp, ctx: &StepContext) -> Result<InstallOutcome> {
-        let mut cmd = winget_command();
-        cmd.args(["install", "--id", &app.id, "--exact"]);
-        if !app.source.is_empty() {
-            cmd.args(["--source", &app.source]);
-        }
-        cmd.args([
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-            "--silent",
-        ]);
-        let mut last = String::new();
+    /// Installs through the job's admin helper, so installers that need
+    /// admin rights don't each ask for them. Errors when the helper isn't
+    /// available (prompt declined, or winget fails there); the caller then
+    /// installs without it.
+    fn install_as_admin(app: &SavedApp, ctx: &StepContext) -> Result<InstallOutcome> {
+        let journal = crate::tweaks::Journal::default_path()?;
+        let action = crate::elevate::Action::InstallApp {
+            id: app.id.clone(),
+            source: app.source.clone(),
+        };
         let result =
-            process::run_streaming_idle(cmd, ctx.cancel_flag(), INSTALL_IDLE_LIMIT, |line| {
-                // Skip spinner and progress-bar frames.
-                if line.chars().any(|c| c.is_alphabetic())
-                    && !line.contains('█')
-                    && !line.contains('▒')
-                {
-                    last = line.to_string();
-                }
-            });
-        match result {
-            Ok(out) => Ok(outcome_for(out.code, &last)),
-            // A stalled install fails on its own; the next app still runs.
-            Err(Error::Command { message, .. }) => Ok(InstallOutcome::Failed(message)),
-            Err(e) => Err(e),
+            crate::elevate::run_elevated_with(vec![action], &journal, Some(ctx.cancel_flag()))?;
+        ctx.check_cancelled()?;
+        let r = result
+            .results
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::msg("the admin helper gave no answer"))?;
+        if !r.ok {
+            return Err(Error::msg(r.message));
         }
+        serde_json::from_str(&r.message).map_err(|e| Error::parse("admin install result", e))
     }
+}
+
+/// Installs one package with winget, with this process's rights. Tries once
+/// more after `winget source update` when winget's package list is missing.
+pub fn install_package(id: &str, source: &str, cancel: &AtomicBool) -> Result<InstallOutcome> {
+    let mut retried = false;
+    loop {
+        let (code, last) = match winget_install(id, source, cancel) {
+            Ok(r) => r,
+            // A stalled install fails on its own; the next app still runs.
+            Err(Error::Command { message, .. }) => return Ok(InstallOutcome::Failed(message)),
+            Err(e) => return Err(e),
+        };
+        if code == Some(SOURCE_DATA_MISSING) && !retried {
+            retried = true;
+            let mut cmd = winget_command();
+            cmd.args(["source", "update"]);
+            let _ = process::run_streaming(cmd, cancel, |_| {});
+            continue;
+        }
+        return Ok(outcome_for(code, &last));
+    }
+}
+
+/// `winget install`: its exit code and last line of text.
+fn winget_install(id: &str, source: &str, cancel: &AtomicBool) -> Result<(Option<i32>, String)> {
+    let mut cmd = winget_command();
+    cmd.args(["install", "--id", id, "--exact"]);
+    if !source.is_empty() {
+        cmd.args(["--source", source]);
+    }
+    cmd.args([
+        "--accept-package-agreements",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+        "--silent",
+    ]);
+    let mut last = String::new();
+    let out = process::run_streaming_idle(cmd, cancel, INSTALL_IDLE_LIMIT, |line| {
+        // Skip spinner and progress-bar frames.
+        if line.chars().any(|c| c.is_alphabetic()) && !line.contains('█') && !line.contains('▒')
+        {
+            last = line.to_string();
+        }
+    })?;
+    Ok((out.code, last))
 }
 
 impl Step for AppsRestore {
@@ -789,7 +843,9 @@ impl Step for AppsRestore {
                 if installed.contains(&a.id.to_lowercase()) {
                     PreviewItem::new(ItemKind::Info, &a.name, "already installed")
                 } else {
+                    // Installed with admin rights (one prompt for the job).
                     PreviewItem::new(ItemKind::Add, &a.name, format!("winget install {}", a.id))
+                        .admin(true)
                 }
             })
             .collect();
@@ -821,6 +877,9 @@ impl Step for AppsRestore {
         let mut failed: Vec<(String, String)> = Vec::new();
         let mut retry: Vec<String> = Vec::new();
         let mut needs_restart: Vec<String> = Vec::new();
+        // Through the admin helper until that isn't possible; NewGame+ run
+        // as admin installs directly.
+        let mut as_admin = !crate::elevate::is_elevated();
         for (i, app) in self.apps.iter().enumerate() {
             ctx.check_cancelled()?;
             ctx.progress(
@@ -832,7 +891,31 @@ impl Step for AppsRestore {
                 skipped += 1;
                 continue;
             }
-            match Self::install_one(app, ctx)? {
+            let cancel = ctx.cancel_flag();
+            let outcome = if as_admin {
+                match Self::install_as_admin(app, ctx) {
+                    Ok(InstallOutcome::NotAsAdmin) => {
+                        ctx.log(format!(
+                            "{} can't be installed as admin; installing it normally",
+                            app.id
+                        ));
+                        install_package(&app.id, &app.source, cancel)?
+                    }
+                    Ok(o) => o,
+                    Err(Error::Cancelled) => return Err(Error::Cancelled),
+                    Err(e) => {
+                        ctx.check_cancelled()?;
+                        ctx.log(format!(
+                            "installing without the admin helper ({e}); installers may ask for admin rights themselves"
+                        ));
+                        as_admin = false;
+                        install_package(&app.id, &app.source, cancel)?
+                    }
+                }
+            } else {
+                install_package(&app.id, &app.source, cancel)?
+            };
+            match outcome {
                 InstallOutcome::Installed => {
                     ctx.log(format!("{} installed", app.id));
                     ok += 1;
@@ -845,6 +928,13 @@ impl Step for AppsRestore {
                 InstallOutcome::AlreadyInstalled => {
                     ctx.log(format!("{} already installed", app.id));
                     skipped += 1;
+                }
+                InstallOutcome::NotAsAdmin => {
+                    let why = "winget won't install it with admin rights, and NewGame+ has them"
+                        .to_string();
+                    ctx.log(format!("{} failed: {why}", app.id));
+                    failed.push((app.name.clone(), why));
+                    retry.push(app.id.clone());
                 }
                 InstallOutcome::Failed(why) => {
                     ctx.log(format!("{} failed: {why}", app.id));

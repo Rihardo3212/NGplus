@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backup_dir::{BackupDir, plural};
 use crate::error::{Error, Result};
-use crate::host::{Host, StartMode};
+use crate::host::{Host, Refresh, StartMode};
 use crate::job::{ItemKind, Preview, PreviewItem, Step, StepContext, StepReport};
 use crate::registry::{Hive, RegData, Registry};
 
@@ -120,6 +120,10 @@ pub struct Tweak {
     pub kind: TweakKind,
     #[serde(default)]
     pub restart: Restart,
+    /// Tells running Windows about the change (see [`Refresh`]). `restart`
+    /// is what is still needed after that.
+    #[serde(default)]
+    pub refresh: Refresh,
     #[serde(default)]
     pub min_build: Option<u32>,
     #[serde(default)]
@@ -513,8 +517,9 @@ fn key_and_parents(key: &str) -> Vec<String> {
 
 /// Turns a tweak on, recording the old values first. Applying a tweak that's
 /// already in the journal keeps the original record, so undo still goes back
-/// to how it was before NewGame+ touched it.
-pub fn apply(host: &mut Host, journal: &mut Journal, tweak: &Tweak) -> Result<()> {
+/// to how it was before NewGame+ touched it. Returns the restart still
+/// needed for the change to show.
+pub fn apply(host: &mut Host, journal: &mut Journal, tweak: &Tweak) -> Result<Restart> {
     let new_entry = journal.get(&tweak.id).is_none();
     if new_entry {
         journal.applied.push(record_before(host, tweak)?);
@@ -531,7 +536,21 @@ pub fn apply(host: &mut Host, journal: &mut Journal, tweak: &Tweak) -> Result<()
         // Nothing (or everything put back) was changed: forget the record.
         journal.applied.retain(|a| a.id != tweak.id);
     }
-    result
+    result.map(|()| refresh_live(host, tweak))
+}
+
+/// Tells Windows about the tweak's new values. Returns the restart still
+/// needed: the tweak's own, or at least signing out if Windows couldn't be
+/// told.
+fn refresh_live(host: &mut Host, tweak: &Tweak) -> Restart {
+    if tweak.refresh == Refresh::None {
+        return tweak.restart;
+    }
+    if host.live.refresh(tweak.refresh, host.reg.as_ref()) {
+        tweak.restart
+    } else {
+        tweak.restart.max_with(Restart::Explorer)
+    }
 }
 
 /// What is there now, so undo can put it back.
@@ -631,10 +650,11 @@ fn restore_value(reg: &mut dyn Registry, prev: &PreviousValue) -> Result<()> {
     }
 }
 
-/// Undoes a tweak from the journal. Returns false when it isn't there.
-pub fn undo(host: &mut Host, journal: &mut Journal, id: &str) -> Result<bool> {
+/// Undoes a tweak from the journal. Returns the restart still needed, or
+/// `None` when it isn't in the journal.
+pub fn undo(host: &mut Host, journal: &mut Journal, id: &str) -> Result<Option<Restart>> {
     let Some(entry) = journal.get(id).cloned() else {
-        return Ok(false);
+        return Ok(None);
     };
     for prev in &entry.previous {
         restore_value(host.reg.as_mut(), prev)?;
@@ -652,7 +672,9 @@ pub fn undo(host: &mut Host, journal: &mut Journal, id: &str) -> Result<bool> {
         host.services.set_start_mode(&s.name, s.start)?;
     }
     journal.applied.retain(|a| a.id != id);
-    Ok(true)
+    Ok(Some(
+        find(id).map_or(Restart::None, |t| refresh_live(host, t)),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -949,10 +971,10 @@ impl Step for SettingsRestore {
                 continue;
             }
             match apply(&mut self.host, &mut journal, t) {
-                Ok(()) => {
+                Ok(needed) => {
                     ctx.log(format!("applied {}", t.id));
                     done += 1;
-                    restart = restart.max_with(t.restart);
+                    restart = restart.max_with(needed);
                 }
                 Err(e) => {
                     ctx.log(format!("{} failed: {e}", t.id));
@@ -1128,12 +1150,10 @@ impl Step for SettingsUndo {
                 continue;
             }
             match undo(&mut self.host, &mut journal, &entry.id) {
-                Ok(_) => {
+                Ok(needed) => {
                     done += 1;
                     ctx.log(format!("undid {}", entry.id));
-                    if let Some(t) = find(&entry.id) {
-                        restart = restart.max_with(t.restart);
-                    }
+                    restart = restart.max_with(needed.unwrap_or_default());
                 }
                 Err(e) => warnings.push(format!("{}: {e}", entry_name(entry))),
             }
@@ -1354,10 +1374,52 @@ on = 1
         assert_eq!(t.state(&h).unwrap(), TweakState::On);
         assert_eq!(journal.ids(), ["show_file_extensions"]);
 
-        assert!(undo(&mut h, &mut journal, "show_file_extensions").unwrap());
+        assert!(
+            undo(&mut h, &mut journal, "show_file_extensions")
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(h.fake_reg(), &before);
         assert!(journal.applied.is_empty());
-        assert!(!undo(&mut h, &mut journal, "show_file_extensions").unwrap());
+        assert!(
+            undo(&mut h, &mut journal, "show_file_extensions")
+                .unwrap()
+                .is_none()
+        );
+        // Nothing to tell Windows for this one.
+        assert!(h.fake_live().refreshed.is_empty());
+    }
+
+    #[test]
+    fn windows_is_told_so_no_sign_out_is_needed() {
+        let mouse = find("mouse_acceleration_off").unwrap();
+        let mut h = host(FakeRegistry::new());
+        let mut journal = Journal::default();
+        assert_eq!(apply(&mut h, &mut journal, mouse).unwrap(), Restart::None);
+        assert_eq!(
+            undo(&mut h, &mut journal, "mouse_acceleration_off").unwrap(),
+            Some(Restart::None)
+        );
+        let dark = find("dark_mode").unwrap();
+        assert_eq!(
+            apply(&mut h, &mut journal, dark).unwrap(),
+            Restart::Explorer
+        );
+        assert_eq!(
+            h.fake_live().refreshed,
+            [Refresh::Mouse, Refresh::Mouse, Refresh::Theme]
+        );
+
+        // When Windows can't be told, signing out still shows it.
+        let mut h = host(FakeRegistry::new());
+        h.live = Box::new(crate::host::FakeLive {
+            fail: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            apply(&mut h, &mut journal, mouse).unwrap(),
+            Restart::Explorer
+        );
     }
 
     #[test]

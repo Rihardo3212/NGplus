@@ -321,6 +321,53 @@ impl Services for FakeServices {
 }
 
 // ---------------------------------------------------------------------------
+// Telling running Windows about a change
+
+/// Which settings Windows is told about after their registry values change,
+/// so the change shows right away instead of at the next sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refresh {
+    #[default]
+    None,
+    /// `SPI_SETMOUSE` with the saved thresholds and acceleration.
+    Mouse,
+    /// `SPI_SETSTICKYKEYS` with the saved flags.
+    StickyKeys,
+    /// `WM_SETTINGCHANGE` "ImmersiveColorSet", which the Settings app sends
+    /// when light/dark mode changes.
+    Theme,
+}
+
+pub trait LiveSettings: Send {
+    /// Tells Windows the values behind `what` changed (read from `reg`).
+    /// False if it couldn't; the change then shows after signing out.
+    fn refresh(&mut self, what: Refresh, reg: &dyn Registry) -> bool;
+    /// For tests, see [`Host::fake_live`].
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+}
+
+/// Remembers what it was asked to refresh.
+#[derive(Debug, Default)]
+pub struct FakeLive {
+    pub refreshed: Vec<Refresh>,
+    /// Makes every refresh fail.
+    pub fail: bool,
+}
+
+impl LiveSettings for FakeLive {
+    fn refresh(&mut self, what: Refresh, _reg: &dyn Registry) -> bool {
+        self.refreshed.push(what);
+        !self.fail
+    }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Everything together
 
 /// What tweaks act on.
@@ -328,6 +375,7 @@ pub struct Host {
     pub reg: Box<dyn Registry + Send>,
     pub power: Box<dyn PowerPlans>,
     pub services: Box<dyn Services>,
+    pub live: Box<dyn LiveSettings>,
     pub appx: Box<dyn crate::debloat::Appx>,
     /// Startup entries, services and tasks PC Health turns off.
     pub health: Box<dyn crate::health::HealthSys>,
@@ -342,6 +390,7 @@ impl Host {
             reg: Box::new(WinRegistry),
             power: Box::new(WinPower),
             services: Box::new(WinServices),
+            live: Box::new(crate::live::WinLive),
             appx: Box::new(crate::debloat::WinAppx),
             health: Box::new(crate::health::WinHealthSys),
             is_laptop: is_laptop(),
@@ -375,11 +424,19 @@ impl Host {
             .expect("fake services")
     }
 
+    pub fn fake_live(&self) -> &FakeLive {
+        self.live
+            .as_any()
+            .and_then(|a| a.downcast_ref())
+            .expect("fake live settings")
+    }
+
     pub fn with_registry(reg: FakeRegistry) -> Host {
         Host {
             reg: Box::new(reg),
             power: Box::new(FakePower::default()),
             services: Box::new(FakeServices::default()),
+            live: Box::new(FakeLive::default()),
             appx: Box::new(crate::debloat::FakeAppx::default()),
             health: Box::new(crate::health::FakeHealthSys::default()),
             is_laptop: false,
