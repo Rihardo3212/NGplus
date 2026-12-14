@@ -16,6 +16,7 @@ pub mod goldberg;
 pub mod hardware;
 pub mod health;
 pub mod host;
+pub mod iso_setup;
 pub mod job;
 pub mod launchers;
 pub mod live;

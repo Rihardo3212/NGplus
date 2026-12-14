@@ -22,7 +22,8 @@ export global ReadyState {
     in-out property <bool> usb-searching;
     in-out property <string> usb-drive;
     in-out property <bool> usb-prepared;
-    // Name of the local account setup makes (no password).
+    // Name of the local account setup makes (no password). Shared by
+    // Prepare USB and Reinstall from an ISO.
     in-out property <string> usb-account;
     // 0 idle, 1 showing the preview, 2 working
     in-out property <int> usb-stage;
@@ -35,6 +36,19 @@ export global ReadyState {
     callback usb-remove();
     callback usb-confirm();
     callback usb-cancel();
+    // Reinstall from an ISO without the Microsoft account: the answer file
+    // in C:\Windows\Panther\Unattend, then setup. Stages as for the USB.
+    in-out property <int> answer-stage;
+    in-out property <bool> answer-removing;
+    // NewGame+'s answer file is in place (setup hasn't run yet).
+    in-out property <bool> answer-present;
+    in-out property <[string]> answer-preview;
+    in-out property <string> answer-message;
+    in-out property <bool> answer-error;
+    callback answer-prepare();
+    callback answer-remove();
+    callback answer-confirm();
+    callback answer-cancel();
     callback mount-or-start();
     callback browse-iso();
     callback open-recovery();
@@ -205,18 +219,108 @@ export component ReadyView inherits VerticalLayout {
             }
 
             Rectangle {
-                vertical-stretch: 1;
+                height: 1px;
+                background: Theme.border;
             }
 
             VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: @tr("Skip the Microsoft account (optional)");
+                    color: Theme.text;
+                    font-weight: 600;
+                }
+
+                MutedText {
+                    text: @tr("Also without internet. Makes a local account with no password, then opens NewGame+. Windows asks for admin permission once.");
+                    font-size: Theme.font-size-small;
+                    wrap: word-wrap;
+                }
+
+                if ReadyState.answer-present && ReadyState.answer-stage == 0: Text {
+                    text: @tr("The answer file is in place: setup started from this PC uses it.");
+                    color: Theme.accent;
+                    wrap: word-wrap;
+                    font-size: Theme.font-size-small;
+                }
+                if !ReadyState.answer-removing: VerticalLayout {
+                    spacing: 4px;
+                    MutedText {
+                        text: @tr("Windows account name");
+                        font-size: Theme.font-size-small;
+                    }
+
+                    TextField {
+                        label: @tr("Windows account name");
+                        placeholder: @tr("e.g. Alex");
+                        text <=> ReadyState.usb-account;
+                        enabled: ReadyState.answer-stage == 0 && !ReadyState.iso-busy;
+                    }
+                }
+                if ReadyState.answer-stage == 1: VerticalLayout {
+                    spacing: 4px;
+                    for line in ReadyState.answer-preview: Text {
+                        text: line;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        wrap: word-wrap;
+                    }
+                }
+                if ReadyState.answer-stage == 2: BusyLine {
+                    text: ReadyState.answer-removing ? @tr("Removing…") : @tr("Writing the answer file and starting setup…");
+                }
+                if ReadyState.answer-message != "": Text {
+                    text: ReadyState.answer-message;
+                    color: ReadyState.answer-error ? Theme.danger : Theme.accent;
+                    wrap: word-wrap;
+                    font-size: Theme.font-size-small;
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+            }
+
+            if ReadyState.answer-stage == 1: HorizontalLayout {
                 spacing: 10px;
+                alignment: start;
+                PrimaryButton {
+                    text: ReadyState.answer-removing ? @tr("Remove") : @tr("Start setup");
+                    accessible-label: ReadyState.answer-removing ? @tr("Confirm removing the answer file") : @tr("Confirm and start setup");
+                    clicked => {
+                        ReadyState.answer-confirm();
+                    }
+                }
+
+                SecondaryButton {
+                    text: @tr("Cancel");
+                    clicked => {
+                        ReadyState.answer-cancel();
+                    }
+                }
+            }
+            if ReadyState.answer-stage != 1: VerticalLayout {
+                spacing: 10px;
+                // One per row: the cards can be as narrow as 240px.
                 HorizontalLayout {
                     alignment: start;
                     PrimaryButton {
                         text: ReadyState.iso-mounted ? @tr("Start setup") : @tr("Mount & start setup");
-                        enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy;
+                        enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && ReadyState.answer-stage == 0;
                         clicked => {
                             ReadyState.mount-or-start();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: start;
+                    SecondaryButton {
+                        text: @tr("Reinstall from an ISO…");
+                        accessible-label: @tr("Reinstall from an ISO without the Microsoft account");
+                        enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && ReadyState.answer-stage == 0;
+                        clicked => {
+                            ReadyState.answer-prepare();
                         }
                     }
                 }
@@ -227,6 +331,17 @@ export component ReadyView inherits VerticalLayout {
                         text: @tr("Choose another ISO…");
                         clicked => {
                             ReadyState.browse-iso();
+                        }
+                    }
+                }
+
+                if ReadyState.answer-present: HorizontalLayout {
+                    alignment: start;
+                    LinkButton {
+                        text: @tr("Remove the answer file");
+                        enabled: ReadyState.answer-stage == 0;
+                        clicked => {
+                            ReadyState.answer-remove();
                         }
                     }
                 }

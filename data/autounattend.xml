@@ -2,19 +2,21 @@
 <!--
   Made by NewGame+ (https://github.com/Rihardo3212/newgame-plus).
 
-  Windows setup reads this file from the root of the USB stick. It:
+  Windows setup reads this file from the root of the USB stick (Prepare USB)
+  or, when setup is started from a mounted ISO inside Windows, from
+  %WINDIR%\Panther\Unattend\Unattend.xml (Reinstall from an ISO). It:
   - skips the license, PC maker, Microsoft account, account and privacy
     ("Express settings") screens. You still choose the language, the
     edition and the disk to install to;
   - makes the local account named below, with no password, and signs in to
     it once by itself (AutoLogon, LogonCount 1). Add a password afterwards in
     Settings > Accounts > Sign-in options;
-  - copies NewGame+ from NewGamePlus-setup\ on this stick to your own desktop
-    (so it can update itself) and opens it at the first sign-in, on After
-    reset.
+  - copies NewGame+ from NewGamePlus-setup\ (on the stick, or on the backup
+    drive for an ISO) to your own desktop (so it can update itself) and
+    opens it at the first sign-in, on After reset.
   No password is stored here; the account name is the only thing you typed.
-  Delete this file (or use "Remove from USB" in NewGame+) to install Windows
-  the normal way.
+  Delete this file (or use "Remove from USB" / "Remove the answer file" in
+  NewGame+) to install Windows the normal way.
 
   Settings (Unattended Windows Setup Reference, learn.microsoft.com):
   Microsoft-Windows-Setup/UserData/AcceptEula (windowsPE). Setup only keeps

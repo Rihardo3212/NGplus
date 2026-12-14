@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use ngplus_core::backup_dir::BackupDir;
-use ngplus_core::job::{ItemKind, JobLog, Step, StepContext};
+use ngplus_core::iso_setup::{self, AnswerState, IsoSetupStep, RemoveIsoSetupStep};
+use ngplus_core::job::{ItemKind, JobLog, Preview, Step, StepContext};
 use ngplus_core::paths::format_bytes;
 use ngplus_core::reset_guide::{self, IsoFile, MountedIso};
 use ngplus_core::system::DriveKind;
@@ -24,6 +25,8 @@ struct Ready {
     usb: Option<InstallUsb>,
     /// The previewed USB step, waiting for Confirm.
     usb_step: Option<Box<dyn Step + Send>>,
+    /// The previewed Reinstall from an ISO step, waiting for Confirm.
+    answer_step: Option<Box<dyn Step + Send>>,
 }
 
 thread_local! {
@@ -106,6 +109,192 @@ pub fn init(ui: &AppWindow) {
             usb_run(&ui);
         }
     });
+
+    let weak = ui.as_weak();
+    state.on_answer_prepare(move || {
+        if let Some(ui) = weak.upgrade() {
+            answer_preview(&ui, false);
+        }
+    });
+    let weak = ui.as_weak();
+    state.on_answer_remove(move || {
+        if let Some(ui) = weak.upgrade() {
+            answer_preview(&ui, true);
+        }
+    });
+    let weak = ui.as_weak();
+    state.on_answer_cancel(move || {
+        if let Some(ui) = weak.upgrade() {
+            with(|s| s.answer_step = None);
+            let state = ui.global::<ReadyState>();
+            state.set_answer_stage(0);
+            state.set_answer_preview(strings(Vec::<String>::new()));
+        }
+    });
+    let weak = ui.as_weak();
+    state.on_answer_confirm(move || {
+        if let Some(ui) = weak.upgrade() {
+            answer_run(&ui);
+        }
+    });
+}
+
+/// A preview as lines for a card: the summary, then one line per item.
+fn preview_lines(preview: &Preview) -> Vec<String> {
+    std::iter::once(format!("{}:", preview.summary))
+        .chain(preview.items.iter().map(|i| {
+            let mark = match i.kind {
+                ItemKind::Add => "+",
+                ItemKind::Change => "~",
+                ItemKind::Remove => "−",
+                ItemKind::Warning | ItemKind::Manual => "!",
+                ItemKind::Info => "·",
+            };
+            format!("{mark} {} — {}", i.label, i.detail)
+        }))
+        .collect()
+}
+
+/// The root of the backup drive, where setup can find NewGame+ after the
+/// reinstall; `None` when the backup is on the Windows drive.
+fn copy_target() -> Option<PathBuf> {
+    let backup = with(|s| s.backup.clone())?;
+    let drive = ngplus_core::paths::drive_of(backup.root())?;
+    (!drive.eq_ignore_ascii_case(&ngplus_core::paths::windows_drive()))
+        .then(|| PathBuf::from(format!("{drive}\\")))
+}
+
+fn set_answer_present(ui: &AppWindow) {
+    ui.global::<ReadyState>()
+        .set_answer_present(AnswerState::read(&iso_setup::answer_dir()).ours);
+}
+
+/// Mounts the ISO if needed (read-only), builds the step and shows its
+/// preview in the card. Nothing else changes yet.
+fn answer_preview(ui: &AppWindow, remove: bool) {
+    let state = ui.global::<ReadyState>();
+    state.set_answer_removing(remove);
+    state.set_answer_error(false);
+    state.set_answer_message(SharedString::new());
+    let copy_to = copy_target();
+    if remove {
+        let mut step = RemoveIsoSetupStep::new(copy_to);
+        show_answer_preview(ui, step.preview().map(|p| (p, Box::new(step) as _)));
+        return;
+    }
+    let account = match usb::check_account_name(&state.get_usb_account()) {
+        Ok(name) => name,
+        Err(e) => {
+            state.set_answer_error(true);
+            state.set_answer_message(e.into());
+            return;
+        }
+    };
+    state.set_usb_account(account.clone().into());
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            state.set_answer_error(true);
+            state.set_answer_message(e.to_string().into());
+            return;
+        }
+    };
+    let (iso, mounted) = with(|s| (s.iso.clone(), s.mounted.clone()));
+    let Some(iso) = iso else { return };
+    state.set_iso_busy(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let mounted = match mounted {
+            Some(m) => Ok(m),
+            None => reset_guide::mount_iso(&iso),
+        };
+        let result = mounted.and_then(|m| {
+            if m.build.is_some_and(|b| b < 22000) {
+                return Err(ngplus_core::error::Error::msg(
+                    "This ISO is an older Windows. Download Windows 11 instead.",
+                ));
+            }
+            let media = PathBuf::from(format!("{}\\", m.drive));
+            let mut step = IsoSetupStep::new(media, exe, copy_to, &account);
+            let preview = step.preview()?;
+            Ok((m, preview, step))
+        });
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let state = ui.global::<ReadyState>();
+            state.set_iso_busy(false);
+            let result = result.map(|(m, preview, step)| {
+                state.set_iso_mounted(true);
+                state.set_iso_detail(format!("{} · mounted as {}", m.describe(), m.drive).into());
+                with(|s| s.mounted = Some(m));
+                (preview, Box::new(step) as Box<dyn Step + Send>)
+            });
+            show_answer_preview(&ui, result);
+        });
+    });
+}
+
+fn show_answer_preview(
+    ui: &AppWindow,
+    result: ngplus_core::error::Result<(Preview, Box<dyn Step + Send>)>,
+) {
+    let state = ui.global::<ReadyState>();
+    match result {
+        Ok((preview, step)) => {
+            state.set_answer_preview(strings(preview_lines(&preview)));
+            state.set_answer_stage(1);
+            with(|s| s.answer_step = Some(step));
+        }
+        Err(e) => {
+            tracing::warn!(%e, "ISO answer file preview");
+            state.set_answer_error(true);
+            state.set_answer_message(e.to_string().into());
+        }
+    }
+}
+
+fn answer_run(ui: &AppWindow) {
+    let Some(mut step) = with(|s| s.answer_step.take()) else {
+        return;
+    };
+    let state = ui.global::<ReadyState>();
+    state.set_answer_stage(2);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let log = JobLog::none();
+        if let Ok(dir) = ngplus_core::paths::log_dir() {
+            let _ = log.add_file(&dir.join("iso-setup.log"));
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let ctx = StepContext::new(0, &tx, &cancel, &log);
+        let result = step.run(&ctx);
+        // The admin helper only lives for one job.
+        ngplus_core::elevate::end_session();
+        if let Err(e) = &result {
+            tracing::warn!(%e, "ISO answer file");
+        }
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let state = ui.global::<ReadyState>();
+            state.set_answer_stage(0);
+            state.set_answer_preview(strings(Vec::<String>::new()));
+            match result {
+                Ok(report) => {
+                    state.set_answer_error(false);
+                    let mut text = report.summary;
+                    for w in report.warnings {
+                        text.push_str(". ");
+                        text.push_str(&w);
+                    }
+                    state.set_answer_message(text.into());
+                }
+                Err(e) => {
+                    state.set_answer_error(true);
+                    state.set_answer_message(e.to_string().into());
+                }
+            }
+            set_answer_present(&ui);
+        });
+    });
 }
 
 /// Looks for a Windows setup USB in the background.
@@ -171,19 +360,7 @@ fn usb_preview(ui: &AppWindow, remove: bool) {
     };
     match step.preview() {
         Ok(preview) => {
-            let lines: Vec<String> = std::iter::once(format!("{}:", preview.summary))
-                .chain(preview.items.iter().map(|i| {
-                    let mark = match i.kind {
-                        ItemKind::Add => "+",
-                        ItemKind::Change => "~",
-                        ItemKind::Remove => "−",
-                        ItemKind::Warning | ItemKind::Manual => "!",
-                        ItemKind::Info => "·",
-                    };
-                    format!("{mark} {} — {}", i.label, i.detail)
-                }))
-                .collect();
-            state.set_usb_preview(strings(lines));
+            state.set_usb_preview(strings(preview_lines(&preview)));
             state.set_usb_stage(1);
             with(|s| s.usb_step = Some(step));
         }
@@ -280,6 +457,11 @@ pub fn enter(ui: &AppWindow, backup: BackupDir) {
     state.set_searching(true);
     state.set_usb_stage(0);
     with(|s| s.usb_step = None);
+    state.set_answer_stage(0);
+    state.set_answer_removing(false);
+    state.set_answer_message(SharedString::new());
+    with(|s| s.answer_step = None);
+    set_answer_present(ui);
     if state.get_usb_account().is_empty()
         && let Some(name) = usb::suggested_account_name()
     {

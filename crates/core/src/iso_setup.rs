@@ -1,0 +1,875 @@
+//! "Reinstall from an ISO": the Prepare USB answer file (see [`crate::usb`])
+//! for Windows setup started from a mounted ISO inside Windows, so that
+//! install also skips the Microsoft account and privacy screens and opens
+//! NewGame+ at the first sign-in.
+//!
+//! Microsoft's "Windows Setup Command-Line Options" mark `/Unattend` as not
+//! applicable when setup.exe is started from Windows 10 or later, and `/Auto`
+//! can't be used together with an answer file. What setup does read in that
+//! case (a "downlevel" installation) is `%WINDIR%\Panther\Unattend\Unattend.xml`
+//! ("Windows Setup Automation Overview", implicit answer file search order:
+//! that folder is searched "only on downlevel installations"). So NewGame+
+//! writes the answer file there (admin rights), copies itself to a drive that
+//! survives the reinstall (the backup drive), and starts setup.exe with no
+//! options. The answer file's specialize and oobeSystem passes are the ones
+//! that matter here; its windowsPE part only accepts the license.
+//!
+//! The user still chooses what to keep in setup. "Keep nothing" moves the
+//! old Windows and its files into `C:\Windows.old`; NewGame+ never picks for
+//! them (`/Auto Clean` would, and it can't be combined with an answer file).
+//!
+//! Nothing is deleted: an answer file that is already there and not ours is
+//! renamed first, and "remove" only removes NewGame+'s own files and puts the
+//! renamed one back.
+
+use std::path::{Path, PathBuf};
+
+use crate::error::{Error, Result};
+use crate::job::{ItemKind, Preview, PreviewItem, Step, StepContext, StepReport};
+use crate::system::{Drive, DriveKind};
+use crate::usb::{self, MARKER, SETUP_DIR};
+
+/// Setup reads this name (or [`OTHER_NAME`]) from [`answer_dir`].
+pub const ANSWER_NAME: &str = "Unattend.xml";
+/// Also read from [`answer_dir`]; NewGame+ never writes it.
+pub const OTHER_NAME: &str = "Autounattend.xml";
+/// An answer file that was already there is renamed to this.
+pub const KEPT_NAME: &str = "Unattend (before NewGame+).xml";
+
+const README: &str = "This folder was added by NewGame+ (Reinstall from an ISO).\r\n\
+\r\n\
+Windows setup copies ngplus.exe from here to the desktop of the new account\r\n\
+and opens it at the first sign-in. You can delete this folder once NewGame+\r\n\
+is on the desktop.\r\n";
+
+/// `%WINDIR%\Panther\Unattend`: where setup started from Windows looks for
+/// an answer file.
+pub fn answer_dir() -> PathBuf {
+    let windir = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("WINDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    windir.join("Panther").join("Unattend")
+}
+
+/// A drive with Windows setup on it: a mounted ISO, a DVD or a setup USB.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupMedia {
+    /// "E:"
+    pub letter: String,
+    pub label: String,
+    /// Mounted ISOs and DVDs (rather than a USB stick or a folder on a disk).
+    pub disc: bool,
+}
+
+impl SetupMedia {
+    pub fn root(&self) -> PathBuf {
+        PathBuf::from(format!("{}\\", self.letter))
+    }
+}
+
+/// Setup media among `drives`, mounted ISOs first. Never the Windows drive
+/// or network drives.
+pub fn find_setup_media(drives: &[Drive]) -> Vec<SetupMedia> {
+    find_setup_media_with(drives, |d| PathBuf::from(format!("{}\\", d.letter)))
+}
+
+fn find_setup_media_with(drives: &[Drive], root_of: impl Fn(&Drive) -> PathBuf) -> Vec<SetupMedia> {
+    let mut found: Vec<SetupMedia> = drives
+        .iter()
+        .filter(|d| !d.is_windows && d.kind != DriveKind::Network)
+        .filter(|d| usb::is_windows_setup(&root_of(d)))
+        .map(|d| SetupMedia {
+            letter: d.letter.clone(),
+            label: d.label.clone(),
+            disc: d.kind == DriveKind::Other,
+        })
+        .collect();
+    // Stable: keeps drive-letter order within each group.
+    found.sort_by_key(|m| !m.disc);
+    found
+}
+
+/// What NewGame+ finds in [`answer_dir`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AnswerState {
+    /// `Unattend.xml` is NewGame+'s.
+    pub ours: bool,
+    /// An `Unattend.xml` from someone else is there.
+    pub other: bool,
+    /// An earlier answer file NewGame+ renamed is there.
+    pub kept: bool,
+    /// An `Autounattend.xml` is there (setup would read it too).
+    pub other_auto: bool,
+}
+
+impl AnswerState {
+    pub fn read(dir: &Path) -> AnswerState {
+        let answer = dir.join(ANSWER_NAME);
+        let ours = std::fs::read_to_string(&answer)
+            .map(|t| t.contains(MARKER))
+            .ok();
+        AnswerState {
+            ours: ours == Some(true),
+            other: answer.is_file() && ours != Some(true),
+            kept: dir.join(KEPT_NAME).is_file(),
+            other_auto: dir.join(OTHER_NAME).is_file(),
+        }
+    }
+
+    /// Why NewGame+ can't write its answer file here, if it can't.
+    fn blocked(&self, dir: &Path) -> Option<String> {
+        if self.other_auto {
+            return Some(format!(
+                "{} already has {OTHER_NAME}, which Windows setup would read too. Move it away first.",
+                dir.display()
+            ));
+        }
+        if self.other && self.kept {
+            return Some(format!(
+                "{} already has {ANSWER_NAME} and {KEPT_NAME}. Move one of them away first.",
+                dir.display()
+            ));
+        }
+        None
+    }
+}
+
+fn io<'a>(action: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -> Error + 'a {
+    move |e| Error::io(action, path, e)
+}
+
+/// Writes the answer file for `account` into `dir`, renaming one that is
+/// already there and not ours. Returns what it did.
+pub fn write_answer(dir: &Path, account: &str) -> Result<String> {
+    let account = usb::check_account_name(account).map_err(Error::Message)?;
+    let state = AnswerState::read(dir);
+    if let Some(why) = state.blocked(dir) {
+        return Err(Error::Message(why));
+    }
+    std::fs::create_dir_all(dir).map_err(io("create", dir))?;
+    let answer = dir.join(ANSWER_NAME);
+    let mut done = String::new();
+    if state.other {
+        let kept = dir.join(KEPT_NAME);
+        std::fs::rename(&answer, &kept).map_err(io("rename", &answer))?;
+        done.push_str(&format!(
+            "renamed the earlier answer file to \"{KEPT_NAME}\"; "
+        ));
+    }
+    std::fs::write(&answer, usb::answer_file(&account)).map_err(io("write", &answer))?;
+    done.push_str(&format!(
+        "wrote {} (local account \"{account}\")",
+        answer.display()
+    ));
+    Ok(done)
+}
+
+/// Removes NewGame+'s answer file from `dir` and puts back one it renamed.
+/// Returns what it did.
+pub fn remove_answer(dir: &Path) -> Result<String> {
+    let state = AnswerState::read(dir);
+    let mut done = Vec::new();
+    if state.ours {
+        let answer = dir.join(ANSWER_NAME);
+        std::fs::remove_file(&answer).map_err(io("remove", &answer))?;
+        done.push(format!("removed {}", answer.display()));
+    }
+    if state.kept && (state.ours || !state.other) {
+        let kept = dir.join(KEPT_NAME);
+        let answer = dir.join(ANSWER_NAME);
+        std::fs::rename(&kept, &answer).map_err(io("rename", &kept))?;
+        done.push(format!("put back {}", answer.display()));
+    }
+    // Only goes if empty; Windows doesn't make this folder itself.
+    let _ = std::fs::remove_dir(dir);
+    Ok(if done.is_empty() {
+        "no answer file from NewGame+ was there".into()
+    } else {
+        done.join("; ")
+    })
+}
+
+/// How the answer file gets written.
+#[derive(Debug, Clone)]
+enum Writer {
+    /// Through the admin helper, into [`answer_dir`] (or directly when this
+    /// process already has admin rights).
+    Admin,
+    /// Straight into this folder (tests).
+    Direct(PathBuf),
+}
+
+impl Writer {
+    fn dir(&self) -> PathBuf {
+        match self {
+            Writer::Admin => answer_dir(),
+            Writer::Direct(d) => d.clone(),
+        }
+    }
+
+    /// `Some(account)` writes the answer file, `None` removes it.
+    fn apply(&self, account: Option<&str>) -> Result<String> {
+        let direct = |dir: &Path| match account {
+            Some(a) => write_answer(dir, a),
+            None => remove_answer(dir),
+        };
+        match self {
+            Writer::Direct(dir) => direct(dir),
+            Writer::Admin if crate::elevate::is_elevated() => direct(&answer_dir()),
+            Writer::Admin => {
+                let journal = crate::tweaks::Journal::default_path()?;
+                let action = crate::elevate::Action::SetupAnswerFile {
+                    account: account.map(str::to_string),
+                };
+                let result = crate::elevate::run_elevated(vec![action], &journal)?;
+                let r = result
+                    .results
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| Error::msg("the admin step returned nothing"))?;
+                if r.ok {
+                    Ok(r.message)
+                } else {
+                    Err(Error::Message(r.message))
+                }
+            }
+        }
+    }
+}
+
+/// Copies NewGame+ into `<root>\NewGamePlus-setup`, where the answer file's
+/// specialize command looks for it.
+fn copy_exe(exe: &Path, root: &Path) -> Result<PathBuf> {
+    let dir = root.join(SETUP_DIR);
+    std::fs::create_dir_all(&dir).map_err(io("create", &dir))?;
+    let target = dir.join("ngplus.exe");
+    // Running from that very copy: nothing to do.
+    let same = matches!(
+        (std::fs::canonicalize(exe), std::fs::canonicalize(&target)),
+        (Ok(a), Ok(b)) if a == b
+    );
+    if !same {
+        std::fs::copy(exe, &target).map_err(io("copy to", &target))?;
+    }
+    let readme = dir.join("README.txt");
+    std::fs::write(&readme, README).map_err(io("write", &readme))?;
+    Ok(target)
+}
+
+/// NewGame+'s files in `<root>\NewGamePlus-setup`.
+fn copied_files(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join(SETUP_DIR);
+    ["ngplus.exe", "README.txt"]
+        .iter()
+        .map(|f| dir.join(f))
+        .filter(|p| p.is_file())
+        .collect()
+}
+
+/// Starts `setup.exe` with no options; setup asks for admin rights itself.
+pub fn start_setup(setup: &Path) -> Result<()> {
+    let script = format!(
+        "Start-Process -FilePath {}",
+        crate::process::ps_quote(&setup.to_string_lossy())
+    );
+    let out = crate::process::powershell(&script)?;
+    if out.success() {
+        Ok(())
+    } else {
+        Err(Error::Command {
+            program: "setup.exe".into(),
+            message: crate::process::first_line(&out.stderr)
+                .unwrap_or("could not start setup")
+                .into(),
+        })
+    }
+}
+
+/// Writes the answer file, puts NewGame+ where setup copies it from, and
+/// starts Windows setup from the mounted ISO.
+pub struct IsoSetupStep {
+    media: PathBuf,
+    exe: PathBuf,
+    copy_to: Option<PathBuf>,
+    account: String,
+    writer: Writer,
+    launch: fn(&Path) -> Result<()>,
+}
+
+impl IsoSetupStep {
+    /// `media` is the mounted ISO ("E:\"), `exe` the ngplus.exe to copy,
+    /// `copy_to` the root of a drive that survives the reinstall (the backup
+    /// drive; `None` when there is none), `account` the name of the local
+    /// account setup makes.
+    pub fn new(
+        media: impl Into<PathBuf>,
+        exe: impl Into<PathBuf>,
+        copy_to: Option<PathBuf>,
+        account: &str,
+    ) -> Self {
+        IsoSetupStep {
+            media: media.into(),
+            exe: exe.into(),
+            copy_to,
+            account: account.trim().to_string(),
+            writer: Writer::Admin,
+            launch: start_setup,
+        }
+    }
+
+    /// Writes into `dir` instead of [`answer_dir`] and starts `launch`
+    /// instead of setup (tests).
+    pub fn for_test(mut self, dir: impl Into<PathBuf>, launch: fn(&Path) -> Result<()>) -> Self {
+        self.writer = Writer::Direct(dir.into());
+        self.launch = launch;
+        self
+    }
+
+    fn setup_exe(&self) -> PathBuf {
+        self.media.join("setup.exe")
+    }
+
+    fn check(&self) -> Result<AnswerState> {
+        usb::check_account_name(&self.account).map_err(Error::Message)?;
+        if !usb::is_windows_setup(&self.media) {
+            return Err(Error::Message(format!(
+                "{} is not Windows setup (no setup.exe and sources\\install.wim). \
+                 Mount a Windows 11 ISO first.",
+                self.media.display()
+            )));
+        }
+        if !self.exe.is_file() {
+            return Err(Error::Message(format!(
+                "{} was not found",
+                self.exe.display()
+            )));
+        }
+        if let Some(root) = &self.copy_to
+            && !root.is_dir()
+        {
+            return Err(Error::Message(format!(
+                "{} isn't there. Plug the backup drive in again.",
+                root.display()
+            )));
+        }
+        let dir = self.writer.dir();
+        let state = AnswerState::read(&dir);
+        if let Some(why) = state.blocked(&dir) {
+            return Err(Error::Message(why));
+        }
+        Ok(state)
+    }
+}
+
+impl Step for IsoSetupStep {
+    fn title(&self) -> String {
+        "Reinstall from an ISO".into()
+    }
+
+    fn preview(&mut self) -> Result<Preview> {
+        let state = self.check()?;
+        let answer = self.writer.dir().join(ANSWER_NAME);
+        let mut items = Vec::new();
+        if state.other {
+            items.push(
+                PreviewItem::new(
+                    ItemKind::Change,
+                    format!("{} that is already there", answer.display()),
+                    format!("renamed to \"{KEPT_NAME}\"; Remove the answer file puts it back"),
+                )
+                .admin(true),
+            );
+        }
+        items.push(
+            PreviewItem::new(
+                ItemKind::Add,
+                answer.display().to_string(),
+                if state.ours {
+                    "updated; the new Windows skips the Microsoft account, license and privacy screens"
+                } else {
+                    "the new Windows skips the Microsoft account, license and privacy screens"
+                },
+            )
+            .admin(true),
+        );
+        items.push(PreviewItem::new(
+            ItemKind::Add,
+            format!("Local account \"{}\"", self.account),
+            "made by setup with no password and signed in to once by itself; add a \
+             password afterwards in Settings → Accounts → Sign-in options",
+        ));
+        match &self.copy_to {
+            Some(root) => items.push(PreviewItem::new(
+                ItemKind::Add,
+                root.join(SETUP_DIR).join("ngplus.exe").display().to_string(),
+                "copied to the new desktop during setup; opens After reset at the first sign-in",
+            )),
+            None => items.push(PreviewItem::new(
+                ItemKind::Warning,
+                "NewGame+ won't be put on the desktop",
+                "there is no other drive to keep a copy on; open it from your backup after the reset",
+            )),
+        }
+        items.push(PreviewItem::new(
+            ItemKind::Add,
+            format!("Start {}", self.setup_exe().display()),
+            "with no options: every choice in setup stays yours",
+        ));
+        items.push(PreviewItem::new(
+            ItemKind::Manual,
+            "In setup choose Change what to keep → Nothing",
+            format!(
+                "the old Windows and your files are moved to {}\\Windows.old, not deleted. \
+                 The answer file is made for this choice",
+                crate::paths::windows_drive()
+            ),
+        ));
+        items.push(PreviewItem::new(
+            ItemKind::Info,
+            "Still up to you in setup",
+            "what to keep, then region and keyboard",
+        ));
+        if let Some(root) = &self.copy_to {
+            items.push(PreviewItem::new(
+                ItemKind::Warning,
+                format!("Keep {} plugged in", root.display()),
+                "until the desktop shows, so NewGame+ can be copied over",
+            ));
+        }
+        items.push(PreviewItem::new(
+            ItemKind::Info,
+            "Changed your mind?",
+            "close setup, then use Remove the answer file",
+        ));
+        Ok(Preview {
+            summary: format!(
+                "Reinstall Windows from {} without the Microsoft account",
+                self.media.display()
+            ),
+            items,
+        })
+    }
+
+    fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
+        let state = self.check()?;
+        if let Some(root) = &self.copy_to {
+            ctx.progress(0.1, "Copying NewGame+…");
+            let target = copy_exe(&self.exe, root)?;
+            ctx.log(format!("copied NewGame+ to {}", target.display()));
+        }
+        ctx.progress(0.5, "Writing the answer file…");
+        let done = self.writer.apply(Some(&self.account))?;
+        ctx.log(&done);
+        ctx.progress(0.9, "Starting Windows setup…");
+        (self.launch)(&self.setup_exe()).map_err(|e| {
+            Error::Message(format!(
+                "{e}. The answer file is in place: start setup.exe from {} yourself, \
+                 or use Remove the answer file.",
+                self.media.display()
+            ))
+        })?;
+        ctx.log(format!("started {}", self.setup_exe().display()));
+        ctx.progress(1.0, "Done");
+        let mut report =
+            StepReport::new("Windows setup started. Choose Change what to keep → Nothing in it");
+        if state.other {
+            report.warnings.push(format!(
+                "The earlier answer file is kept as \"{KEPT_NAME}\"."
+            ));
+        }
+        Ok(report)
+    }
+}
+
+/// Takes the answer file away again (before setup has restarted the PC) and
+/// removes NewGame+'s copy from the backup drive.
+pub struct RemoveIsoSetupStep {
+    copy_to: Option<PathBuf>,
+    writer: Writer,
+}
+
+impl RemoveIsoSetupStep {
+    pub fn new(copy_to: Option<PathBuf>) -> Self {
+        RemoveIsoSetupStep {
+            copy_to,
+            writer: Writer::Admin,
+        }
+    }
+
+    /// Works in `dir` instead of [`answer_dir`] (tests).
+    pub fn for_test(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.writer = Writer::Direct(dir.into());
+        self
+    }
+}
+
+impl Step for RemoveIsoSetupStep {
+    fn title(&self) -> String {
+        "Remove the answer file".into()
+    }
+
+    fn preview(&mut self) -> Result<Preview> {
+        let dir = self.writer.dir();
+        let state = AnswerState::read(&dir);
+        let mut items = Vec::new();
+        if state.ours {
+            items.push(
+                PreviewItem::new(
+                    ItemKind::Remove,
+                    dir.join(ANSWER_NAME).display().to_string(),
+                    "added by NewGame+",
+                )
+                .admin(true),
+            );
+        }
+        if state.kept && (state.ours || !state.other) {
+            items.push(
+                PreviewItem::new(
+                    ItemKind::Change,
+                    dir.join(KEPT_NAME).display().to_string(),
+                    format!("renamed back to {ANSWER_NAME}"),
+                )
+                .admin(true),
+            );
+        }
+        if let Some(root) = &self.copy_to {
+            for f in copied_files(root) {
+                items.push(PreviewItem::new(
+                    ItemKind::Remove,
+                    f.display().to_string(),
+                    "added by NewGame+",
+                ));
+            }
+        }
+        let summary = if items.is_empty() {
+            "Nothing from NewGame+ to remove".to_string()
+        } else {
+            "Let Windows setup run the normal way again".to_string()
+        };
+        Ok(Preview { summary, items })
+    }
+
+    fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
+        let state = AnswerState::read(&self.writer.dir());
+        let mut summary = Vec::new();
+        if state.ours || (state.kept && !state.other) {
+            let done = self.writer.apply(None)?;
+            ctx.log(&done);
+            summary.push("Removed the answer file");
+        }
+        if let Some(root) = &self.copy_to {
+            let files = copied_files(root);
+            for f in &files {
+                std::fs::remove_file(f).map_err(io("remove", f))?;
+                ctx.log(format!("removed {}", f.display()));
+            }
+            // Only goes if empty, so the user's own files in it stay.
+            let _ = std::fs::remove_dir(root.join(SETUP_DIR));
+            if !files.is_empty() {
+                summary.push("removed NewGame+'s copy from the backup drive");
+            }
+        }
+        ctx.progress(1.0, "Done");
+        Ok(StepReport::new(if summary.is_empty() {
+            "Nothing from NewGame+ was there".to_string()
+        } else {
+            summary.join(" and ")
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::job::StepContext;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        media: PathBuf,
+        exe: PathBuf,
+        backup: PathBuf,
+        answers: PathBuf,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let media = dir.path().join("iso");
+        std::fs::create_dir_all(media.join("sources")).unwrap();
+        std::fs::write(media.join("setup.exe"), "setup").unwrap();
+        std::fs::write(media.join("sources").join("install.wim"), "image").unwrap();
+        let exe = dir.path().join("ngplus.exe");
+        std::fs::write(&exe, "exe").unwrap();
+        let backup = dir.path().join("backup-drive");
+        std::fs::create_dir_all(&backup).unwrap();
+        let answers = dir.path().join("Windows").join("Panther").join("Unattend");
+        Fixture {
+            media,
+            exe,
+            backup,
+            answers,
+            _dir: dir,
+        }
+    }
+
+    fn ctx_run(step: &mut dyn Step) -> Result<StepReport> {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let log = crate::job::JobLog::none();
+        step.run(&StepContext::new(0, &tx, &cancel, &log))
+    }
+
+    fn no_launch(_: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn drive(letter: &str, kind: DriveKind, is_windows: bool) -> Drive {
+        Drive {
+            letter: letter.into(),
+            label: String::new(),
+            kind,
+            size: 1,
+            free: 1,
+            file_system: "NTFS".into(),
+            is_windows,
+        }
+    }
+
+    #[test]
+    fn answer_dir_is_in_panther() {
+        let dir = answer_dir();
+        assert!(dir.ends_with(r"Panther\Unattend"), "{}", dir.display());
+    }
+
+    #[test]
+    fn finds_mounted_isos_first_and_never_the_windows_drive() {
+        let f = fixture();
+        let not_setup = f.backup.clone();
+        let drives = vec![
+            drive("C:", DriveKind::Local, true),
+            drive("D:", DriveKind::Local, false),
+            drive("E:", DriveKind::Removable, false),
+            drive("F:", DriveKind::Other, false),
+            drive("G:", DriveKind::Network, false),
+            drive("H:", DriveKind::Other, false),
+        ];
+        let media = f.media.clone();
+        let found = find_setup_media_with(&drives, |d| match d.letter.as_str() {
+            "D:" | "H:" => not_setup.clone(),
+            // Setup everywhere else, even C: and the network drive.
+            _ => media.clone(),
+        });
+        let letters: Vec<&str> = found.iter().map(|m| m.letter.as_str()).collect();
+        assert_eq!(letters, ["F:", "E:"]);
+        assert!(found[0].disc);
+        assert!(!found[1].disc);
+        assert_eq!(found[0].root(), PathBuf::from(r"F:\"));
+    }
+
+    #[test]
+    fn writes_the_prepare_usb_answer_file() {
+        let f = fixture();
+        static LAUNCHED: AtomicUsize = AtomicUsize::new(0);
+        fn launch(setup: &Path) -> Result<()> {
+            assert!(setup.ends_with("setup.exe"));
+            LAUNCHED.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        let mut step = IsoSetupStep::new(&f.media, &f.exe, Some(f.backup.clone()), " Alex ")
+            .for_test(&f.answers, launch);
+        let preview = step.preview().unwrap();
+        // The preview changes nothing.
+        assert!(!f.answers.exists());
+        assert!(!f.backup.join(SETUP_DIR).exists());
+        assert_eq!(LAUNCHED.load(Ordering::SeqCst), 0);
+        // It says the user picks what to keep, and that the answer file
+        // needs admin rights.
+        assert!(preview.items.iter().any(|i| i.kind == ItemKind::Manual
+            && i.label.contains("Nothing")
+            && i.detail.contains("Windows.old")));
+        assert!(preview.items.iter().any(|i| i.needs_admin));
+
+        ctx_run(&mut step).unwrap();
+        assert_eq!(LAUNCHED.load(Ordering::SeqCst), 1);
+        let written = std::fs::read_to_string(f.answers.join(ANSWER_NAME)).unwrap();
+        assert_eq!(written, usb::answer_file("Alex"));
+        assert!(AnswerState::read(&f.answers).ours);
+        // Where the answer file's specialize command looks for NewGame+.
+        assert_eq!(
+            std::fs::read_to_string(f.backup.join(SETUP_DIR).join("ngplus.exe")).unwrap(),
+            "exe"
+        );
+        assert!(written.contains(&format!(r"%d:\{SETUP_DIR}\ngplus.exe")));
+
+        // Undo leaves both places as they were.
+        run_remove(&f);
+        assert!(!f.answers.exists());
+        assert!(!f.backup.join(SETUP_DIR).exists());
+        assert!(f.backup.is_dir());
+    }
+
+    fn run_remove(f: &Fixture) {
+        let mut undo = RemoveIsoSetupStep::new(Some(f.backup.clone())).for_test(&f.answers);
+        undo.preview().unwrap();
+        ctx_run(&mut undo).unwrap();
+    }
+
+    #[test]
+    fn the_generated_file_skips_the_account_screens_and_never_picks_a_disk() {
+        let f = fixture();
+        write_answer(&f.answers, "Gamer & Co").unwrap();
+        let text = std::fs::read_to_string(f.answers.join(ANSWER_NAME)).unwrap();
+        let doc = roxmltree::Document::parse(&text).expect("well-formed XML");
+        let passes: Vec<&str> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("settings"))
+            .filter_map(|n| n.attribute("pass"))
+            .collect();
+        assert!(passes.contains(&"specialize"));
+        assert!(passes.contains(&"oobeSystem"));
+        let names: Vec<&str> = doc
+            .descendants()
+            .filter(|n| n.is_element())
+            .map(|n| n.tag_name().name())
+            .collect();
+        for needed in [
+            "HideOnlineAccountScreens",
+            "HideLocalAccountScreen",
+            "LocalAccount",
+            "FirstLogonCommands",
+        ] {
+            assert!(names.contains(&needed), "{needed}");
+        }
+        // Setup decides nothing about disks, editions or what to keep.
+        for never in [
+            "DiskConfiguration",
+            "InstallTo",
+            "ProductKey",
+            "UpgradeData",
+            "ImageInstall",
+        ] {
+            assert!(!names.contains(&never), "{never}");
+        }
+        assert!(text.contains("<Name>Gamer &amp; Co</Name>"));
+        assert!(text.contains(r"/v AutoAdminLogon /t REG_SZ /d 0 /f"));
+        assert!(text.contains(r#""%USERPROFILE%\Desktop\NewGame+.exe""#));
+    }
+
+    #[test]
+    fn an_existing_answer_file_is_kept_and_put_back() {
+        let f = fixture();
+        std::fs::create_dir_all(&f.answers).unwrap();
+        std::fs::write(f.answers.join(ANSWER_NAME), "<unattend>mine</unattend>").unwrap();
+        let mut step =
+            IsoSetupStep::new(&f.media, &f.exe, None, "Alex").for_test(&f.answers, no_launch);
+        let preview = step.preview().unwrap();
+        assert!(preview.items.iter().any(|i| i.kind == ItemKind::Change));
+        // No backup drive to copy to: it says so instead.
+        assert!(
+            preview
+                .items
+                .iter()
+                .any(|i| i.kind == ItemKind::Warning && i.label.contains("desktop"))
+        );
+        let report = ctx_run(&mut step).unwrap();
+        assert!(!report.warnings.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(f.answers.join(KEPT_NAME)).unwrap(),
+            "<unattend>mine</unattend>"
+        );
+        // Again: just updates ours, the kept one stays.
+        ctx_run(
+            &mut IsoSetupStep::new(&f.media, &f.exe, None, "Alex").for_test(&f.answers, no_launch),
+        )
+        .unwrap();
+        assert!(f.answers.join(KEPT_NAME).is_file());
+
+        // A file the user added to the copy folder stays, and so does the folder.
+        std::fs::create_dir_all(f.backup.join(SETUP_DIR)).unwrap();
+        std::fs::write(f.backup.join(SETUP_DIR).join("ngplus.exe"), "exe").unwrap();
+        std::fs::write(f.backup.join(SETUP_DIR).join("notes.txt"), "mine").unwrap();
+        run_remove(&f);
+        assert_eq!(
+            std::fs::read_to_string(f.answers.join(ANSWER_NAME)).unwrap(),
+            "<unattend>mine</unattend>"
+        );
+        assert!(!f.answers.join(KEPT_NAME).exists());
+        assert!(f.backup.join(SETUP_DIR).join("notes.txt").is_file());
+        assert!(!f.backup.join(SETUP_DIR).join("ngplus.exe").exists());
+    }
+
+    #[test]
+    fn refuses_when_it_would_have_to_overwrite_or_could_be_overruled() {
+        let f = fixture();
+        std::fs::create_dir_all(&f.answers).unwrap();
+        std::fs::write(f.answers.join(ANSWER_NAME), "a").unwrap();
+        std::fs::write(f.answers.join(KEPT_NAME), "b").unwrap();
+        let step =
+            || IsoSetupStep::new(&f.media, &f.exe, None, "Alex").for_test(&f.answers, no_launch);
+        assert!(step().preview().is_err());
+        assert!(write_answer(&f.answers, "Alex").is_err());
+        assert_eq!(
+            std::fs::read_to_string(f.answers.join(ANSWER_NAME)).unwrap(),
+            "a"
+        );
+
+        std::fs::remove_file(f.answers.join(KEPT_NAME)).unwrap();
+        std::fs::write(f.answers.join(OTHER_NAME), "c").unwrap();
+        assert!(step().preview().is_err());
+        assert_eq!(
+            std::fs::read_to_string(f.answers.join(ANSWER_NAME)).unwrap(),
+            "a"
+        );
+
+        // Remove leaves files that aren't ours alone.
+        assert!(
+            remove_answer(&f.answers)
+                .unwrap()
+                .contains("no answer file")
+        );
+        assert!(f.answers.join(ANSWER_NAME).is_file());
+        assert!(f.answers.join(OTHER_NAME).is_file());
+    }
+
+    #[test]
+    fn refuses_bad_input_before_anything_is_written() {
+        let f = fixture();
+        // Not setup media.
+        assert!(
+            IsoSetupStep::new(&f.backup, &f.exe, None, "Alex")
+                .for_test(&f.answers, no_launch)
+                .preview()
+                .is_err()
+        );
+        // A name Windows would refuse.
+        assert!(
+            IsoSetupStep::new(&f.media, &f.exe, None, "Guest")
+                .for_test(&f.answers, no_launch)
+                .preview()
+                .is_err()
+        );
+        assert!(write_answer(&f.answers, "a/b").is_err());
+        // A backup drive that is gone.
+        assert!(
+            IsoSetupStep::new(&f.media, &f.exe, Some(f.backup.join("gone")), "Alex")
+                .for_test(&f.answers, no_launch)
+                .preview()
+                .is_err()
+        );
+        assert!(!f.answers.exists());
+    }
+
+    #[test]
+    fn a_failed_launch_says_the_answer_file_is_there() {
+        let f = fixture();
+        fn fail(_: &Path) -> Result<()> {
+            Err(Error::msg("could not start setup"))
+        }
+        let mut step = IsoSetupStep::new(&f.media, &f.exe, None, "Alex").for_test(&f.answers, fail);
+        step.preview().unwrap();
+        let err = ctx_run(&mut step).unwrap_err().to_string();
+        assert!(err.contains("Remove the answer file"), "{err}");
+        assert!(AnswerState::read(&f.answers).ours);
+    }
+}

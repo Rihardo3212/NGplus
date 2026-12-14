@@ -36,6 +36,12 @@ pub enum Action {
     CreateRestorePoint {
         description: String,
     },
+    /// Writes (`Some(account)`) or removes (`None`) the Windows setup answer
+    /// file in `%WINDIR%\Panther\Unattend` (see [`crate::iso_setup`]). Only
+    /// ever that folder, and the account name is checked again here.
+    SetupAnswerFile {
+        account: Option<String>,
+    },
     /// Removes the provisioned copy of an app (see [`crate::debloat`]).
     RemoveProvisionedApp {
         id: String,
@@ -66,6 +72,12 @@ impl Action {
             Action::ApplyTweak { id } => format!("apply {id}"),
             Action::UndoTweak { id } => format!("undo {id}"),
             Action::CreateRestorePoint { .. } => "create a restore point".into(),
+            Action::SetupAnswerFile { account: Some(_) } => {
+                "write the Windows setup answer file".into()
+            }
+            Action::SetupAnswerFile { account: None } => {
+                "remove the Windows setup answer file".into()
+            }
             Action::RemoveProvisionedApp { id } => format!("remove {id} for new users"),
             Action::HealthFix { fix } => fix.describe(),
             Action::HealthUndo { .. } => "undo a PC Health change".into(),
@@ -174,6 +186,13 @@ fn perform_as(
             }),
             Action::CreateRestorePoint { description } => {
                 crate::restore_point::create(description).map(|c| c.describe())
+            }
+            Action::SetupAnswerFile { account } => {
+                let dir = crate::iso_setup::answer_dir();
+                match account {
+                    Some(a) => crate::iso_setup::write_answer(&dir, a),
+                    None => crate::iso_setup::remove_answer(&dir),
+                }
             }
             Action::RemoveProvisionedApp { id } => {
                 if crate::debloat::catalog().is_protected(id) {

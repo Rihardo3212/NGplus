@@ -12,6 +12,7 @@ use clap::{Parser, Subcommand};
 use ngplus_core::backup_dir::BackupDir;
 use ngplus_core::folders::Conflict;
 use ngplus_core::health;
+use ngplus_core::iso_setup;
 use ngplus_core::job::{self, Event, JobLog, Step, StepResult};
 use ngplus_core::optimize::OptimizeChoice;
 use ngplus_core::plan::{self, Part};
@@ -136,6 +137,31 @@ pub enum Command {
         #[arg(long)]
         account: Option<String>,
         /// Take NewGame+'s files off the USB again.
+        #[arg(long)]
+        remove: bool,
+        #[arg(long)]
+        preview: bool,
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Reinstall Windows from a mounted ISO without the Microsoft account:
+    /// puts the Prepare USB answer file in C:\Windows\Panther\Unattend
+    /// (admin) and starts setup.exe. You still choose what to keep.
+    IsoSetup {
+        /// The mounted ISO's drive, e.g. E:. Found automatically if there is
+        /// only one.
+        #[arg(long)]
+        from: Option<String>,
+        /// Name of the local account setup makes (no password; add one in
+        /// Windows afterwards). Default: your current user name.
+        #[arg(long)]
+        account: Option<String>,
+        /// A drive that survives the reinstall, e.g. D:, where setup finds
+        /// NewGame+ to put it on the new desktop. Default: the drive
+        /// ngplus.exe is on, unless that is the Windows drive.
+        #[arg(long)]
+        copy_to: Option<String>,
+        /// Take the answer file (and the copy of NewGame+) away again.
         #[arg(long)]
         remove: bool,
         #[arg(long)]
@@ -496,6 +522,33 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
             };
             run_steps(vec![step], preview, yes, None, "usb")
         }
+        Command::IsoSetup {
+            from,
+            account,
+            copy_to,
+            remove,
+            preview,
+            yes,
+        } => {
+            let exe = std::env::current_exe().context("finding ngplus.exe")?;
+            let copy_to = match copy_to {
+                Some(d) => Some(drive_root(&d)),
+                None => ngplus_core::paths::drive_of(&exe)
+                    .filter(|d| !d.eq_ignore_ascii_case(&ngplus_core::paths::windows_drive()))
+                    .map(|d| PathBuf::from(format!("{d}\\"))),
+            };
+            let step: Box<dyn Step> = if remove {
+                Box::new(iso_setup::RemoveIsoSetupStep::new(copy_to))
+            } else {
+                let media = setup_media_root(from)?;
+                let account = account
+                    .or_else(usb::suggested_account_name)
+                    .context("give the new Windows account a name with --account NAME")?;
+                let account = usb::check_account_name(&account).map_err(anyhow::Error::msg)?;
+                Box::new(iso_setup::IsoSetupStep::new(media, exe, copy_to, &account))
+            };
+            run_steps(vec![step], preview, yes, None, "iso-setup")
+        }
         Command::Profile { action } => run_profile(action.unwrap_or(ProfileAction::List)),
         Command::ElevatedSession { pipe, parent } => {
             ngplus_core::elevate::run_session(&pipe, parent)?;
@@ -677,14 +730,48 @@ fn print_health(r: &health::HealthReport) {
     }
 }
 
+/// "e:" or "E:\" → "E:\"; anything else is taken as a path.
+fn drive_root(given: &str) -> PathBuf {
+    let letter = given.trim_end_matches(['\\', '/']).to_ascii_uppercase();
+    if letter.len() == 2 && letter.ends_with(':') {
+        PathBuf::from(format!("{letter}\\"))
+    } else {
+        PathBuf::from(given)
+    }
+}
+
+/// The mounted Windows ISO to use: the one given, or the only one there.
+fn setup_media_root(from: Option<String>) -> anyhow::Result<PathBuf> {
+    if let Some(from) = from {
+        return Ok(drive_root(&from));
+    }
+    let drives = ngplus_core::system::list_drives()?;
+    let found: Vec<_> = iso_setup::find_setup_media(&drives)
+        .into_iter()
+        .filter(|m| m.disc)
+        .collect();
+    match found.as_slice() {
+        [one] => {
+            println!("Using Windows setup on {}", one.letter);
+            Ok(one.root())
+        }
+        [] => bail!(
+            "No mounted Windows ISO found. Double-click the ISO to mount it, or pass --from E:"
+        ),
+        many => bail!(
+            "More than one Windows ISO or DVD: {}. Pick one with --from",
+            many.iter()
+                .map(|m| m.letter.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
 /// The setup USB to use: the one given, or the only one plugged in.
 fn usb_root(to: Option<String>) -> anyhow::Result<PathBuf> {
     if let Some(to) = to {
-        let letter = to.trim_end_matches(['\\', '/']).to_ascii_uppercase();
-        if letter.len() == 2 && letter.ends_with(':') {
-            return Ok(PathBuf::from(format!("{letter}\\")));
-        }
-        return Ok(PathBuf::from(to));
+        return Ok(drive_root(&to));
     }
     let drives = ngplus_core::system::list_drives()?;
     let found = usb::find_install_usbs(&drives);
