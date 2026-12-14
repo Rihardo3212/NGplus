@@ -213,11 +213,17 @@ fn perform_as(
 }
 
 /// The helper's loop: one JSON request per line in, one JSON result per
-/// line out, until the app closes the pipe. A thread reads the pipe, so a
-/// [`CANCEL`] line (or the app going away) stops the running request.
+/// line out, until the app closes the pipe. A thread reads the separate
+/// cancel pipe, so a [`CANCEL`] line (or the app going away) stops the
+/// running request.
+///
+/// The cancel lines need their own pipe: Windows runs I/O on one
+/// synchronous pipe handle one call at a time, so a thread waiting to read
+/// the request pipe would block the answer written to it (a deadlock).
 pub fn serve(
-    reader: impl BufRead + Send + 'static,
+    mut reader: impl BufRead,
     mut writer: impl Write,
+    cancel_reader: impl BufRead + Send + 'static,
     host: &mut Host,
     other_account: impl Fn(&ElevatedJob) -> bool,
 ) -> Result<()> {
@@ -225,33 +231,33 @@ pub fn serve(
     let io = |e: std::io::Error| Error::msg(format!("admin helper pipe: {e}"));
     let cancel = Arc::new(AtomicBool::new(false));
     let closed = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel::<std::io::Result<String>>();
     {
         let (cancel, closed) = (cancel.clone(), closed.clone());
-        let mut reader = reader;
+        let mut cancel_reader = cancel_reader;
         std::thread::spawn(move || {
+            let mut line = String::new();
             loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) => break,
-                    Ok(_) if line.trim() == CANCEL => cancel.store(true, Ordering::SeqCst),
+                line.clear();
+                match cancel_reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
                     Ok(_) => {
-                        if tx.send(Ok(line)).is_err() {
-                            break;
+                        if line.trim() == CANCEL {
+                            cancel.store(true, Ordering::SeqCst);
                         }
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        break;
                     }
                 }
             }
+            // The app is gone: stop whatever runs.
             closed.store(true, Ordering::SeqCst);
             cancel.store(true, Ordering::SeqCst);
         });
     }
-    for line in rx {
-        let line = line.map_err(io)?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).map_err(io)? == 0 {
+            return Ok(());
+        }
         let result = match serde_json::from_str::<ElevatedJob>(line.trim()) {
             Ok(job) => perform_as(host, &job, other_account(&job), &cancel).unwrap_or_else(|e| {
                 ElevatedResult {
@@ -279,19 +285,22 @@ pub fn serve(
         writeln!(writer, "{text}").map_err(io)?;
         writer.flush().map_err(io)?;
     }
-    Ok(())
 }
 
 /// Entry point of `ngplus.exe elevated-session <pipe> <pid>`.
 pub fn run_session(pipe: &str, parent_pid: u32) -> Result<()> {
-    let (reader, writer) = crate::elevate_pipe::connect(pipe, parent_pid)?;
+    let (reader, writer, cancel_reader) = crate::elevate_pipe::connect(pipe, parent_pid)?;
     let me = current_user_sid();
-    serve(reader, writer, &mut Host::real(), |job| {
-        match (&job.user_sid, &me) {
+    serve(
+        reader,
+        writer,
+        cancel_reader,
+        &mut Host::real(),
+        |job| match (&job.user_sid, &me) {
             (Some(theirs), Some(me)) => !theirs.eq_ignore_ascii_case(me),
             _ => false,
-        }
-    })
+        },
+    )
 }
 
 fn stopped(e: std::io::Error) -> Error {
@@ -386,7 +395,9 @@ pub fn run_elevated_with(
     let result = match cancel {
         None => send(&mut helper.writer, &job).and_then(|()| receive(&mut helper.reader)),
         Some(cancel) => {
-            let mut cancel_pipe = helper.writer.try_clone().map_err(stopped)?;
+            // The cancel line goes over its own pipe: a write to the request
+            // pipe would wait behind the read below (see [`serve`]).
+            let cancel_pipe = &mut helper.cancel;
             send(&mut helper.writer, &job).and_then(|()| {
                 let done = AtomicBool::new(false);
                 std::thread::scope(|s| {
@@ -480,9 +491,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (req_r, mut req_w) = std::io::pipe().unwrap();
         let (mut ans_r, ans_w) = std::io::pipe().unwrap();
+        let (cancel_r, mut cancel_w) = std::io::pipe().unwrap();
         let helper = std::thread::spawn(move || {
             let mut host = Host::fake();
-            serve(std::io::BufReader::new(req_r), ans_w, &mut host, |_| false).unwrap();
+            serve(
+                std::io::BufReader::new(req_r),
+                ans_w,
+                std::io::BufReader::new(cancel_r),
+                &mut host,
+                |_| false,
+            )
+            .unwrap();
         });
         let mut reader = std::io::BufReader::new(&mut ans_r);
         let job = |id: &str| ElevatedJob {
@@ -495,7 +514,7 @@ mod tests {
         assert!(first.results[0].ok, "{first:?}");
         // A late cancel gets no answer of its own and doesn't stop the next
         // request.
-        writeln!(req_w, "{CANCEL}").unwrap();
+        writeln!(cancel_w, "{CANCEL}").unwrap();
         let second = exchange(&mut reader, &mut req_w, &job("nope")).unwrap();
         assert!(!second.results[0].ok);
         // A broken request gets an answer, not a dead helper.
@@ -513,6 +532,45 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// Over real Windows pipes, where one synchronous handle does one I/O
+    /// call at a time: the answer must arrive while the helper's cancel
+    /// thread waits to read, and a cancel line must go out while the app
+    /// waits for an answer. With one shared pipe both deadlocked.
+    #[cfg(windows)]
+    #[test]
+    fn real_pipes_answer_while_cancel_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app_r, mut app_w, mut app_cancel, helper_r, helper_w, helper_cancel) =
+            crate::elevate_pipe::test_pair();
+        std::thread::spawn(move || {
+            let mut host = Host::fake();
+            let _ = serve(helper_r, helper_w, helper_cancel, &mut host, |_| false);
+        });
+        let journal = dir.path().join("j.toml");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let job = |id: &str| ElevatedJob {
+                journal: journal.clone(),
+                user_sid: None,
+                actions: vec![Action::ApplyTweak { id: id.into() }],
+            };
+            send(&mut app_w, &job("taskbar_left")).unwrap();
+            let first = receive(&mut app_r);
+            // A cancel line while the next answer is awaited.
+            send(&mut app_w, &job("nope")).unwrap();
+            app_cancel
+                .write_all(format!("{CANCEL}\n").as_bytes())
+                .unwrap();
+            let second = receive(&mut app_r);
+            tx.send((first, second)).unwrap();
+        });
+        let (first, second) = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("no answer: the pipes deadlocked");
+        assert!(first.unwrap().results[0].ok);
+        assert!(!second.unwrap().results[0].ok);
     }
 
     #[test]

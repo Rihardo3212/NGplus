@@ -10,6 +10,11 @@
 //!   for it (its process ID is on the helper's command line).
 //!
 //! So no other program can feed the helper actions or read its answers.
+//!
+//! There are two pipes: requests and answers on the first, and a second one,
+//! app to helper only, for [`crate::elevate::CANCEL`]. I/O on a synchronous
+//! pipe handle runs one call at a time, so one pipe can't be read by one
+//! thread while another writes to it.
 
 #![allow(unsafe_code)]
 
@@ -28,6 +33,8 @@ const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 pub struct Helper {
     pub reader: BufReader<File>,
     pub writer: File,
+    /// The cancel pipe (see the module notes).
+    pub cancel: File,
     // Closing the pipe (dropping the files) makes the helper exit.
     #[cfg(windows)]
     _process: std::os::windows::io::OwnedHandle,
@@ -38,6 +45,11 @@ pub enum StartError {
     /// The UAC prompt was declined.
     Declined,
     Other(Error),
+}
+
+/// The cancel pipe that goes with request pipe `name`.
+pub fn cancel_pipe_name(name: &str) -> String {
+    format!("{name}-cancel")
 }
 
 /// A pipe name nobody can guess.
@@ -80,19 +92,9 @@ fn last_error() -> u32 {
 #[cfg(windows)]
 pub fn start(exe: &std::path::Path) -> std::result::Result<Helper, StartError> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
-    use windows_sys::Win32::Foundation::{
-        ERROR_CANCELLED, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, INVALID_HANDLE_VALUE,
-        WAIT_OBJECT_0,
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
-    };
-    use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_NOWAIT,
-        PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
-        SetNamedPipeHandleState,
-    };
-    use windows_sys::Win32::System::Threading::{GetProcessId, WaitForSingleObject};
+    use windows_sys::Win32::Foundation::ERROR_CANCELLED;
+    use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_DUPLEX, PIPE_ACCESS_OUTBOUND};
+    use windows_sys::Win32::System::Threading::GetProcessId;
     use windows_sys::Win32::UI::Shell::{
         SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
         ShellExecuteExW,
@@ -101,30 +103,9 @@ pub fn start(exe: &std::path::Path) -> std::result::Result<Helper, StartError> {
 
     let other = |m: String| StartError::Other(Error::msg(m));
     let name = random_pipe_name();
-    let wname = wide(&name);
-    // SAFETY: `wname` is a NUL-terminated UTF-16 string that outlives the
-    // call; a null security-attributes pointer means the default DACL.
-    let pipe = unsafe {
-        CreateNamedPipeW(
-            wname.as_ptr(),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            1,
-            64 * 1024,
-            64 * 1024,
-            0,
-            std::ptr::null(),
-        )
-    };
-    if pipe == INVALID_HANDLE_VALUE {
-        return Err(other(format!(
-            "couldn't create the pipe for the admin helper (error {})",
-            last_error()
-        )));
-    }
-    // SAFETY: `pipe` is a valid handle we own from here on.
-    let pipe = unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) };
-    let raw = pipe_raw(&pipe);
+    let pipe = create_pipe(&name, PIPE_ACCESS_DUPLEX).map_err(StartError::Other)?;
+    let cancel_pipe =
+        create_pipe(&cancel_pipe_name(&name), PIPE_ACCESS_OUTBOUND).map_err(StartError::Other)?;
 
     let verb = wide("runas");
     let file = wide(&exe.to_string_lossy());
@@ -156,48 +137,10 @@ pub fn start(exe: &std::path::Path) -> std::result::Result<Helper, StartError> {
     // SAFETY: valid process handle.
     let helper_pid = unsafe { GetProcessId(process_raw) };
 
-    // Wait for the helper to connect (non-blocking pipe, so poll).
+    // The helper connects to the request pipe first, then the cancel pipe.
     let started = std::time::Instant::now();
-    loop {
-        // SAFETY: valid pipe handle; no OVERLAPPED.
-        let ok = unsafe { ConnectNamedPipe(raw, std::ptr::null_mut()) };
-        let code = last_error();
-        if ok != 0 || code == ERROR_PIPE_CONNECTED {
-            break;
-        }
-        if code != ERROR_PIPE_LISTENING {
-            return Err(other(format!(
-                "the admin helper couldn't connect (error {code})"
-            )));
-        }
-        // SAFETY: valid process handle; 0 ms means "just check".
-        if unsafe { WaitForSingleObject(process_raw, 0) } == WAIT_OBJECT_0 {
-            return Err(other("the admin helper stopped before it connected".into()));
-        }
-        if started.elapsed() > CONNECT_TIMEOUT {
-            return Err(other("the admin helper didn't connect in time".into()));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-
-    // Only the process Windows started for us may be on the other end.
-    let mut client_pid = 0u32;
-    // SAFETY: valid pipe handle and out pointer.
-    let ok = unsafe { GetNamedPipeClientProcessId(raw, &mut client_pid) };
-    if ok == 0 || client_pid != helper_pid {
-        return Err(other(
-            "a different program connected to the admin helper's pipe, so it was closed".into(),
-        ));
-    }
-
-    // Blocking reads and writes from now on.
-    let mode = PIPE_READMODE_BYTE | PIPE_WAIT;
-    // SAFETY: valid pipe handle; `mode` lives during the call.
-    if unsafe { SetNamedPipeHandleState(raw, &mode, std::ptr::null(), std::ptr::null()) } == 0 {
-        return Err(other(format!(
-            "couldn't set up the admin helper's pipe (error {})",
-            last_error()
-        )));
+    for p in [&pipe, &cancel_pipe] {
+        accept(p, Some(process_raw), helper_pid, started).map_err(StartError::Other)?;
     }
     let file = File::from(pipe);
     let writer = file
@@ -206,8 +149,110 @@ pub fn start(exe: &std::path::Path) -> std::result::Result<Helper, StartError> {
     Ok(Helper {
         reader: BufReader::new(file),
         writer,
+        cancel: File::from(cancel_pipe),
         _process: process,
     })
+}
+
+/// A new pipe: one instance, local clients only, non-blocking until
+/// [`accept`].
+#[cfg(windows)]
+fn create_pipe(name: &str, access: u32) -> Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
+    use windows_sys::Win32::System::Pipes::{
+        CreateNamedPipeW, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+        PIPE_TYPE_BYTE,
+    };
+    let wname = wide(name);
+    // SAFETY: `wname` is a NUL-terminated UTF-16 string that outlives the
+    // call; a null security-attributes pointer means the default DACL.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            wname.as_ptr(),
+            access | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            64 * 1024,
+            64 * 1024,
+            0,
+            std::ptr::null(),
+        )
+    };
+    if pipe == INVALID_HANDLE_VALUE {
+        return Err(Error::msg(format!(
+            "couldn't create the pipe for the admin helper (error {})",
+            last_error()
+        )));
+    }
+    // SAFETY: `pipe` is a valid handle we own from here on.
+    Ok(unsafe { OwnedHandle::from_raw_handle(pipe as RawHandle) })
+}
+
+/// Waits for the client to connect (non-blocking pipe, so poll), checks
+/// that it is process `client_pid`, then makes the pipe blocking.
+/// `process`: give up when it exits.
+#[cfg(windows)]
+fn accept(
+    pipe: &std::os::windows::io::OwnedHandle,
+    process: Option<windows_sys::Win32::Foundation::HANDLE>,
+    client_pid: u32,
+    started: std::time::Instant,
+) -> Result<()> {
+    use windows_sys::Win32::Foundation::{
+        ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE, PIPE_WAIT,
+        SetNamedPipeHandleState,
+    };
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    let raw = pipe_raw(pipe);
+    loop {
+        // SAFETY: valid pipe handle; no OVERLAPPED.
+        let ok = unsafe { ConnectNamedPipe(raw, std::ptr::null_mut()) };
+        let code = last_error();
+        if ok != 0 || code == ERROR_PIPE_CONNECTED {
+            break;
+        }
+        if code != ERROR_PIPE_LISTENING {
+            return Err(Error::msg(format!(
+                "the admin helper couldn't connect (error {code})"
+            )));
+        }
+        // SAFETY: valid process handle; 0 ms means "just check".
+        if let Some(p) = process
+            && unsafe { WaitForSingleObject(p, 0) } == WAIT_OBJECT_0
+        {
+            return Err(Error::msg("the admin helper stopped before it connected"));
+        }
+        if started.elapsed() > CONNECT_TIMEOUT {
+            return Err(Error::msg("the admin helper didn't connect in time"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // Only the process Windows started for us may be on the other end.
+    let mut pid = 0u32;
+    // SAFETY: valid pipe handle and out pointer.
+    let ok = unsafe { GetNamedPipeClientProcessId(raw, &mut pid) };
+    if ok == 0 || pid != client_pid {
+        return Err(Error::msg(
+            "a different program connected to the admin helper's pipe, so it was closed",
+        ));
+    }
+
+    // Blocking reads and writes from now on.
+    let mode = PIPE_READMODE_BYTE | PIPE_WAIT;
+    // SAFETY: valid pipe handle; `mode` lives during the call.
+    if unsafe { SetNamedPipeHandleState(raw, &mode, std::ptr::null(), std::ptr::null()) } == 0 {
+        return Err(Error::msg(format!(
+            "couldn't set up the admin helper's pipe (error {})",
+            last_error()
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -223,38 +268,82 @@ pub fn start(_exe: &std::path::Path) -> std::result::Result<Helper, StartError> 
     )))
 }
 
-/// The helper's side: opens the pipe and checks that its server is the app
-/// process that asked for it.
+/// The helper's side: opens the request pipe and the cancel pipe, and
+/// checks that their server is the app process that asked for them.
+/// Returns the request reader and writer and the cancel reader.
 #[cfg(windows)]
-pub fn connect(name: &str, parent_pid: u32) -> Result<(BufReader<File>, File)> {
-    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+pub fn connect(name: &str, parent_pid: u32) -> Result<(BufReader<File>, File, BufReader<File>)> {
     if !name.starts_with(r"\\.\pipe\ngplus-") {
         return Err(Error::msg(format!("not a NewGame+ pipe: {name}")));
     }
+    let file = open_pipe(name, true, parent_pid)?;
+    let cancel = open_pipe(&cancel_pipe_name(name), false, parent_pid)?;
+    let writer = file.try_clone().map_err(|e| Error::msg(e.to_string()))?;
+    Ok((BufReader::new(file), writer, BufReader::new(cancel)))
+}
+
+#[cfg(windows)]
+fn open_pipe(name: &str, write: bool, server_pid: u32) -> Result<File> {
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .write(true)
+        .write(write)
         .open(name)
         .map_err(|e| Error::msg(format!("couldn't open {name}: {e}")))?;
     let raw = {
         use std::os::windows::io::AsRawHandle;
         file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE
     };
-    let mut server_pid = 0u32;
+    let mut pid = 0u32;
     // SAFETY: valid pipe handle and out pointer.
-    let ok = unsafe { GetNamedPipeServerProcessId(raw, &mut server_pid) };
-    if ok == 0 || server_pid != parent_pid {
+    let ok = unsafe { GetNamedPipeServerProcessId(raw, &mut pid) };
+    if ok == 0 || pid != server_pid {
         return Err(Error::msg(
             "the pipe doesn't belong to the NewGame+ that asked for admin rights",
         ));
     }
-    let writer = file.try_clone().map_err(|e| Error::msg(e.to_string()))?;
-    Ok((BufReader::new(file), writer))
+    Ok(file)
 }
 
 #[cfg(not(windows))]
-pub fn connect(_name: &str, _parent_pid: u32) -> Result<(BufReader<File>, File)> {
+pub fn connect(_name: &str, _parent_pid: u32) -> Result<(BufReader<File>, File, BufReader<File>)> {
     Err(Error::msg("only on Windows"))
+}
+
+/// Both ends of a real request pipe and cancel pipe inside this process,
+/// for tests: (app reader, app writer, app cancel, helper reader, helper
+/// writer, helper cancel reader).
+#[cfg(all(test, windows))]
+#[allow(clippy::type_complexity)]
+pub(crate) fn test_pair() -> (
+    BufReader<File>,
+    File,
+    File,
+    BufReader<File>,
+    File,
+    BufReader<File>,
+) {
+    use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_DUPLEX, PIPE_ACCESS_OUTBOUND};
+    let me = std::process::id();
+    let name = random_pipe_name();
+    let pipe = create_pipe(&name, PIPE_ACCESS_DUPLEX).unwrap();
+    let cancel_pipe = create_pipe(&cancel_pipe_name(&name), PIPE_ACCESS_OUTBOUND).unwrap();
+    let started = std::time::Instant::now();
+    let helper_file = open_pipe(&name, true, me).unwrap();
+    accept(&pipe, None, me, started).unwrap();
+    let helper_cancel = open_pipe(&cancel_pipe_name(&name), false, me).unwrap();
+    accept(&cancel_pipe, None, me, started).unwrap();
+    let app = File::from(pipe);
+    let app_writer = app.try_clone().unwrap();
+    let helper_writer = helper_file.try_clone().unwrap();
+    (
+        BufReader::new(app),
+        app_writer,
+        File::from(cancel_pipe),
+        BufReader::new(helper_file),
+        helper_writer,
+        BufReader::new(helper_cancel),
+    )
 }
 
 #[cfg(test)]
