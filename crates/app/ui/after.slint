@@ -13,6 +13,9 @@ export global AfterState {
     in-out property <string> source;
     in-out property <[CategoryCard]> categories;
     in-out property <[CheckRow]> apps;
+    // Apps winget can't install: "Name · version", from the backup's list.
+    in-out property <[string]> manual-apps;
+    callback open-manual-list();
     in-out property <bool> apps-open;
     in-out property <[string]> presets;
     in-out property <int> preset-index: 1;
@@ -376,6 +379,65 @@ export component AfterScreen inherits VerticalLayout {
                         box-size: 16px;
                         toggled => {
                             AfterState.toggle-app(i);
+                        }
+                    }
+
+                    if AfterState.manual-apps.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        padding-top: 10px;
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            padding-top: 6px;
+                            CardTitle {
+                                horizontal-stretch: 1;
+                                text: @tr("Install these yourself");
+                            }
+
+                            Text {
+                                text: AfterState.manual-apps.length;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-size-small;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        MutedText {
+                            text: @tr("winget can't install these. Games from Steam, Epic and other launchers come back through the launcher.");
+                            font-size: Theme.font-size-small;
+                            wrap: word-wrap;
+                        }
+
+                        for name in AfterState.manual-apps: HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                width: 6px;
+                                height: 6px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 3px;
+                                background: Theme.warning;
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: name;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: start;
+                            LinkButton {
+                                text: @tr("Open as a text file");
+                                clicked => {
+                                    AfterState.open-manual-list();
+                                }
+                            }
                         }
                     }
                 }

@@ -22,6 +22,14 @@ Versions below 1.0 are pre-releases for testing.
   choose what to keep in setup (pick Nothing; the old Windows goes to
   `C:\Windows.old`). **Remove the answer file** takes it away again if you
   change your mind before setup restarts the PC.
+- *After reset* lists the apps you have to install yourself (the ones
+  winget can't install) under Apps when you open a backup, with a link to
+  the same list as a text file. Before, it only showed once, at the end of
+  a restore, and otherwise lived in `apps\manual.txt` in the backup.
+
+### Changed
+- The list of apps to install yourself no longer shows "(Unknown)" for
+  apps Windows has no version for.
 
 ## [0.16.0] - 2026-12-14
 

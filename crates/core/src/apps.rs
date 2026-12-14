@@ -407,7 +407,8 @@ fn write_manual_txt(path: &Path, manual: &[ManualApp]) -> Result<()> {
     let mut text =
         String::from("# Apps winget can't reinstall. Install these yourself after the reset.\n\n");
     for app in manual {
-        if app.version.is_empty() {
+        // Windows says "Unknown" for apps without a version.
+        if app.version.is_empty() || app.version.eq_ignore_ascii_case("unknown") {
             text.push_str(&format!("{}\n", app.name));
         } else {
             text.push_str(&format!("{}  ({})\n", app.name, app.version));
@@ -1291,13 +1292,21 @@ Some Tool       ARP\\Machine\\X64\\x  1.0
         let path = dir.path().join("manual.txt");
         write_manual_txt(
             &path,
-            &[ManualApp {
-                name: "Thing".into(),
-                version: "1.0".into(),
-            }],
+            &[
+                ManualApp {
+                    name: "Thing".into(),
+                    version: "1.0".into(),
+                },
+                ManualApp {
+                    name: "Some Game".into(),
+                    version: "Unknown".into(),
+                },
+            ],
         )
         .unwrap();
         let text = std::fs::read_to_string(path).unwrap();
         assert!(text.contains("Thing  (1.0)"));
+        assert!(text.contains("\nSome Game\n"));
+        assert!(!text.contains("Unknown"));
     }
 }

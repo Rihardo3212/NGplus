@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use ngplus_core::apps::SavedApps;
+use ngplus_core::apps::{ManualApp, SavedApps};
 use ngplus_core::backup_dir::{BackupDir, FoundBackup, Manifest, ago, find_backups, plural};
 use ngplus_core::folders::{Conflict, SavedFolder};
 use ngplus_core::job::{JobLog, Step, StepResult};
@@ -161,6 +161,17 @@ pub fn init(ui: &AppWindow) {
 
     let storage = ngplus_core::reset_guide::links().storage_settings;
     state.on_open_storage(move || super::open_url(&storage));
+
+    state.on_open_manual_list(move || {
+        let path = with(|s| {
+            s.selected
+                .and_then(|i| s.backups.get(i))
+                .map(|f| f.dir.manual_txt())
+        });
+        if let Some(path) = path.filter(|p| p.is_file()) {
+            super::open_url(&path.to_string_lossy());
+        }
+    });
 
     let weak = ui.as_weak();
     state.on_make_preview(move || {
@@ -350,10 +361,21 @@ fn pick(ui: &AppWindow, index: usize) {
     render(ui);
 }
 
+/// "Resident Evil 4", "Spotifast · 0.17.1". Windows reports "Unknown" when
+/// an app has no version; that says nothing, so it's left out.
+fn manual_label(app: &ManualApp) -> SharedString {
+    let version = app.version.trim();
+    if version.is_empty() || version.eq_ignore_ascii_case("unknown") {
+        app.name.as_str().into()
+    } else {
+        format!("{} · {version}", app.name).into()
+    }
+}
+
 fn render(ui: &AppWindow) {
     let state = ui.global::<AfterState>();
     let preset = preset_at(state.get_preset_index());
-    let (cards, apps, folders, keep_both) = with(|s| {
+    let (cards, apps, manual, folders, keep_both) = with(|s| {
         let mut cards = Vec::new();
         for (i, (part, title)) in CARDS.iter().enumerate() {
             let mut c = card(part.key(), title, part.available(), s.checked[i]);
@@ -372,7 +394,7 @@ fn render(ui: &AppWindow) {
                         .into();
                         if !saved.manual.is_empty() {
                             c.warn = format!(
-                                "{} can't be installed automatically; you'll get a list.",
+                                "{} can't be installed automatically; they're listed under Apps, to install yourself.",
                                 saved.manual.len()
                             )
                             .into();
@@ -449,6 +471,10 @@ fn render(ui: &AppWindow) {
                 .collect(),
             _ => Vec::new(),
         };
+        let manual: Vec<SharedString> = match &s.saved {
+            Some(Ok(saved)) => saved.manual.iter().map(manual_label).collect(),
+            _ => Vec::new(),
+        };
         let folders: Vec<CheckRow> = s
             .folders
             .iter()
@@ -462,11 +488,14 @@ fn render(ui: &AppWindow) {
                 warn: false,
             })
             .collect();
-        (cards, apps, folders, s.keep_both)
+        (cards, apps, manual, folders, s.keep_both)
     });
     // Update in place, so ticking an app doesn't scroll the page back up.
     sync_model(state.get_categories(), cards, |m| state.set_categories(m));
     sync_model(state.get_apps(), apps, |m| state.set_apps(m));
+    sync_model(state.get_manual_apps(), manual, |m| {
+        state.set_manual_apps(m)
+    });
     sync_model(state.get_folders(), folders, |m| state.set_folders(m));
     state.set_keep_both(keep_both);
 }
@@ -695,4 +724,26 @@ fn retry_preview(ui: &AppWindow) {
             state.set_preparing(false);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_labels_leave_out_unknown_versions() {
+        let app = |name: &str, version: &str| ManualApp {
+            name: name.into(),
+            version: version.into(),
+        };
+        assert_eq!(
+            manual_label(&app("Spotifast", "0.17.1")),
+            "Spotifast · 0.17.1"
+        );
+        assert_eq!(
+            manual_label(&app("Resident Evil 4", "Unknown")),
+            "Resident Evil 4"
+        );
+        assert_eq!(manual_label(&app("Thing", "")), "Thing");
+    }
 }
