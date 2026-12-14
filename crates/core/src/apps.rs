@@ -127,6 +127,18 @@ pub struct ManualApp {
     pub version: String,
 }
 
+impl ManualApp {
+    /// The version worth showing next to the name: none when Windows says
+    /// "Unknown" or the name already ends with it ("SimLab VR Studio 16 16.0.9").
+    pub fn shown_version(&self) -> Option<&str> {
+        let version = self.version.trim();
+        let useless = version.is_empty()
+            || version.eq_ignore_ascii_case("unknown")
+            || self.name.contains(version);
+        (!useless).then_some(version)
+    }
+}
+
 /// Checks that winget is installed and returns its version.
 ///
 /// Right after a fresh install, winget only appears once the Store has
@@ -407,11 +419,9 @@ fn write_manual_txt(path: &Path, manual: &[ManualApp]) -> Result<()> {
     let mut text =
         String::from("# Apps winget can't reinstall. Install these yourself after the reset.\n\n");
     for app in manual {
-        // Windows says "Unknown" for apps without a version.
-        if app.version.is_empty() || app.version.eq_ignore_ascii_case("unknown") {
-            text.push_str(&format!("{}\n", app.name));
-        } else {
-            text.push_str(&format!("{}  ({})\n", app.name, app.version));
+        match app.shown_version() {
+            Some(v) => text.push_str(&format!("{}  ({v})\n", app.name)),
+            None => text.push_str(&format!("{}\n", app.name)),
         }
     }
     crate::error::write_string(path, &text)
@@ -1301,6 +1311,10 @@ Some Tool       ARP\\Machine\\X64\\x  1.0
                     name: "Some Game".into(),
                     version: "Unknown".into(),
                 },
+                ManualApp {
+                    name: "VR Studio 16 16.0.9".into(),
+                    version: "16.0.9".into(),
+                },
             ],
         )
         .unwrap();
@@ -1308,5 +1322,6 @@ Some Tool       ARP\\Machine\\X64\\x  1.0
         assert!(text.contains("Thing  (1.0)"));
         assert!(text.contains("\nSome Game\n"));
         assert!(!text.contains("Unknown"));
+        assert!(text.contains("\nVR Studio 16 16.0.9\n"));
     }
 }

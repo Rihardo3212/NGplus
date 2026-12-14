@@ -361,14 +361,11 @@ fn pick(ui: &AppWindow, index: usize) {
     render(ui);
 }
 
-/// "Resident Evil 4", "Spotifast · 0.17.1". Windows reports "Unknown" when
-/// an app has no version; that says nothing, so it's left out.
+/// "Resident Evil 4", "Spotifast · 0.17.1" (see [`ManualApp::shown_version`]).
 fn manual_label(app: &ManualApp) -> SharedString {
-    let version = app.version.trim();
-    if version.is_empty() || version.eq_ignore_ascii_case("unknown") {
-        app.name.as_str().into()
-    } else {
-        format!("{} · {version}", app.name).into()
+    match app.shown_version() {
+        Some(v) => format!("{} · {v}", app.name).into(),
+        None => app.name.as_str().into(),
     }
 }
 
@@ -743,6 +740,10 @@ mod tests {
         assert_eq!(
             manual_label(&app("Resident Evil 4", "Unknown")),
             "Resident Evil 4"
+        );
+        assert_eq!(
+            manual_label(&app("SimLab VR Studio 16 16.0.9", "16.0.9")),
+            "SimLab VR Studio 16 16.0.9"
         );
         assert_eq!(manual_label(&app("Thing", "")), "Thing");
     }
