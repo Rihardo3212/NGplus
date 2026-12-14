@@ -20,6 +20,7 @@ pub mod iso_setup;
 pub mod job;
 pub mod launchers;
 pub mod live;
+pub mod old_windows;
 pub mod optimize;
 pub mod os;
 pub mod paths;

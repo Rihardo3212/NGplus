@@ -366,7 +366,7 @@ NewGame+ never reinstalls Windows itself. After a successful backup it shows a *
 
 On every path: show where the backup is and remind the user to start `ngplus.exe` from there after the reset and choose *After reset*.
 
-**After the reinstall:** if `C:\Windows.old` exists, *After reset* and PC Health offer to free that space ("Previous Windows installation"), guiding the user to Windows' own Storage settings rather than deleting it by force.
+**After the reinstall:** if `C:\Windows.old` exists, *After reset* shows it and offers **Remove the old Windows** (never ticked by itself): Windows' own Disk Cleanup handler for "Previous Windows installation(s)", run last in the restore and only if every step before it worked, since until then it is the safety net. Setup started from inside Windows always creates `Windows.old`; only a clean install from USB after deleting the partition avoids it.
 
 ---
 

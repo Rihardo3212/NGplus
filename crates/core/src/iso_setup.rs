@@ -420,8 +420,9 @@ impl Step for IsoSetupStep {
             ItemKind::Manual,
             "In setup choose Change what to keep → Nothing",
             format!(
-                "the old Windows and your files are moved to {}\\Windows.old, not deleted. \
-                 The answer file is made for this choice",
+                "the old Windows and your files are moved to {}\\Windows.old, not deleted; \
+                 After reset can remove it once everything is back. The answer file is made \
+                 for this choice",
                 crate::paths::windows_drive()
             ),
         ));

@@ -58,7 +58,9 @@ pub enum Command {
         /// Backup folder, e.g. D:\NewGamePlus. Found automatically if left out.
         #[arg(long)]
         from: Option<PathBuf>,
-        /// Only these parts, comma separated: apps,saves,folders,settings,drivers,debloat.
+        /// Only these parts, comma separated: apps,saves,folders,settings,drivers,debloat,
+        /// snapshot. Add old-windows to remove C:\Windows.old at the end (only if
+        /// everything else worked; it can't be undone).
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
         #[arg(long)]

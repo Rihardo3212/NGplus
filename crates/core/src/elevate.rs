@@ -42,6 +42,9 @@ pub enum Action {
     SetupAnswerFile {
         account: Option<String>,
     },
+    /// Removes `C:\Windows.old` with Disk Cleanup (see
+    /// [`crate::old_windows`]). Takes no path: it's always that folder.
+    RemoveOldWindows,
     /// Removes the provisioned copy of an app (see [`crate::debloat`]).
     RemoveProvisionedApp {
         id: String,
@@ -78,6 +81,7 @@ impl Action {
             Action::SetupAnswerFile { account: None } => {
                 "remove the Windows setup answer file".into()
             }
+            Action::RemoveOldWindows => "remove the old Windows".into(),
             Action::RemoveProvisionedApp { id } => format!("remove {id} for new users"),
             Action::HealthFix { fix } => fix.describe(),
             Action::HealthUndo { .. } => "undo a PC Health change".into(),
@@ -193,6 +197,14 @@ fn perform_as(
                     Some(a) => crate::iso_setup::write_answer(&dir, a),
                     None => crate::iso_setup::remove_answer(&dir),
                 }
+            }
+            Action::RemoveOldWindows => {
+                let old = PathBuf::from(format!(r"{}\Windows.old", crate::paths::windows_drive()));
+                crate::old_windows::remove(
+                    host.reg.as_mut(),
+                    &old,
+                    crate::old_windows::run_cleanmgr,
+                )
             }
             Action::RemoveProvisionedApp { id } => {
                 if crate::debloat::catalog().is_protected(id) {

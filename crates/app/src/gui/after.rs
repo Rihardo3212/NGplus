@@ -20,7 +20,7 @@ use super::util::{card, model, section, strings, sync_model};
 use super::{jobrun, refresh_home};
 use crate::{AfterState, AppWindow, BackupRow, CheckRow, Screen};
 
-const CARDS: [(Part, &str); 7] = [
+const CARDS: [(Part, &str); 8] = [
     (Part::Apps, "Reinstall apps"),
     (Part::Saves, "Restore game saves"),
     (Part::Folders, "Restore folders"),
@@ -28,6 +28,8 @@ const CARDS: [(Part, &str); 7] = [
     (Part::Drivers, "Driver suggestions"),
     (Part::Debloat, "Debloat & optimize"),
     (Part::Snapshot, "Take a health snapshot"),
+    // Last, so hiding it (no Windows.old) leaves the other indexes alone.
+    (Part::OldWindows, "Remove the old Windows"),
 ];
 
 struct After {
@@ -35,7 +37,9 @@ struct After {
     selected: Option<usize>,
     saved: Option<Result<SavedApps, String>>,
     app_checked: Vec<bool>,
-    checked: [bool; 7],
+    checked: [bool; 8],
+    /// `C:\Windows.old`, when it holds an old Windows.
+    windows_old: Option<std::path::PathBuf>,
     profile: Profile,
     steps: Arc<Mutex<Vec<Box<dyn Step>>>>,
     searching: bool,
@@ -52,7 +56,9 @@ thread_local! {
         selected: None,
         saved: None,
         app_checked: Vec::new(),
-        checked: [true; 7],
+        // Removing the old Windows is never ticked by itself.
+        checked: [true, true, true, true, true, true, true, false],
+        windows_old: None,
         profile: Profile::built_in_default(),
         steps: Arc::new(Mutex::new(Vec::new())),
         searching: false,
@@ -204,12 +210,14 @@ pub fn on_enter(ui: &AppWindow) {
     let preset = with(|s| ngplus_core::optimize::profile_preset(&s.profile.optimize));
     ui.global::<AfterState>()
         .set_preset_index(preset_index(preset));
+    let old = ngplus_core::old_windows::find();
     ui.global::<AfterState>().set_windows_old(
-        ngplus_core::reset_guide::windows_old()
+        old.as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_default()
             .into(),
     );
+    with(|s| s.windows_old = old);
     search(ui);
 }
 
@@ -375,8 +383,23 @@ fn render(ui: &AppWindow) {
     let (cards, apps, manual, folders, keep_both) = with(|s| {
         let mut cards = Vec::new();
         for (i, (part, title)) in CARDS.iter().enumerate() {
+            if *part == Part::OldWindows && s.windows_old.is_none() {
+                continue;
+            }
             let mut c = card(part.key(), title, part.available(), s.checked[i]);
             c.note = SharedString::new();
+            if *part == Part::OldWindows
+                && let Some(old) = &s.windows_old
+            {
+                c.note = format!(
+                    "{} · your previous Windows. Removed with Windows' Disk Cleanup after everything else is back, and only if nothing failed.",
+                    old.display()
+                )
+                .into();
+                if s.checked[i] {
+                    c.warn = "Can't be undone. Leave it unticked to keep it a while longer; Windows removes it by itself after 10 days.".into();
+                }
+            }
             if *part == Part::Apps {
                 match &s.saved {
                     Some(Ok(saved)) => {
@@ -579,6 +602,7 @@ fn options(s: &After, preset: Preset) -> Option<RestoreOptions> {
                 || ngplus_core::launchers::has_data(&found.dir)
         })
         .filter(|p| *p != Part::Folders || s.folder_checked.iter().any(|c| *c))
+        .filter(|p| *p != Part::OldWindows || s.windows_old.is_some())
         .collect();
     let skip_apps = match &s.saved {
         Some(Ok(saved)) => saved

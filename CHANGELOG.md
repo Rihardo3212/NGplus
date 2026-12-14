@@ -7,6 +7,18 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+### Added
+- **Remove the old Windows** on *After reset* (and `ngplus restore --only
+  ...,old-windows`): when `C:\Windows.old` holds your previous Windows,
+  an extra choice, never ticked by itself, removes it at the end of the
+  restore with Windows' own Disk Cleanup ("Previous Windows
+  installation(s)"). It runs only if every step before it worked without
+  warnings (an app that didn't install counts too), so the
+  old Windows stays as a safety net when something didn't come back, and
+  the preview says it can't be undone. Setup started from inside Windows
+  always makes `Windows.old`, even with "Keep nothing"; Windows deletes it
+  by itself after 10 days.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added

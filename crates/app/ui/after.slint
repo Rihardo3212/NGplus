@@ -195,7 +195,7 @@ export component AfterScreen inherits VerticalLayout {
         if AfterState.windows-old != "": Notice {
             kind: "info";
             title: @tr("Your old Windows is still in ") + AfterState.windows-old;
-            text: @tr("Restore first in case something is missing. Windows removes it by itself after about 10 days, or you can free the space now under Temporary files.");
+            text: @tr("Restore first in case something is missing. Windows removes it by itself after about 10 days. To free the space sooner, tick Remove the old Windows below: it runs after everything else is back.");
         }
 
         if AfterState.windows-old != "": HorizontalLayout {

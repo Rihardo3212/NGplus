@@ -249,6 +249,13 @@ pub trait Step: Send {
         false
     }
 
+    /// When true, this step is skipped if any step before it failed or
+    /// finished with warnings (for example: the old Windows is only removed
+    /// once everything is back).
+    fn needs_earlier_success(&self) -> bool {
+        false
+    }
+
     /// What this step will write and where, once [`Step::preview`] has run.
     /// Checked against free space before the job starts.
     fn space_needed(&self) -> Vec<SpaceNeed> {
@@ -362,6 +369,7 @@ pub fn run_job(
 ) {
     let mut cancelled = false;
     let mut stopped: Option<String> = None;
+    let mut failed = false;
     // A full drive stops its steps before they start, not halfway through.
     let too_full = space_problems(
         &space_needs(steps.iter().map(|s| s.as_ref())),
@@ -373,6 +381,7 @@ pub fn run_job(
     for (index, step) in steps.iter_mut().enumerate() {
         if let Some(p) = too_full.iter().find(|p| p.steps.contains(&index)) {
             log.write(&format!("step not started: {}: no room", step.title()));
+            failed = true;
             let _ = events.send(Event::StepFinished {
                 index,
                 result: StepResult::Failed(p.message()),
@@ -394,12 +403,32 @@ pub fn run_job(
             });
             continue;
         }
+        if failed && step.needs_earlier_success() {
+            log.write(&format!(
+                "step skipped: {}: an earlier step failed or had warnings",
+                step.title()
+            ));
+            let _ = events.send(Event::StepFinished {
+                index,
+                result: StepResult::Skipped(
+                    "Skipped because an earlier step failed or had warnings; nothing was \
+                     removed. Check them, then run it again on its own"
+                        .into(),
+                ),
+            });
+            continue;
+        }
         let _ = events.send(Event::StepStarted { index });
         log.write(&format!("step started: {}", step.title()));
         let ctx = StepContext::new(index, &events, &cancel, &log);
         let result = match step.run(&ctx) {
             Ok(report) => {
                 log.write(&format!("step done: {} ({})", step.title(), report.summary));
+                // A step can finish with problems (apps that didn't install,
+                // files that didn't copy); a careful step counts those too.
+                if !report.warnings.is_empty() {
+                    failed = true;
+                }
                 StepResult::Done(report)
             }
             Err(Error::Cancelled) => {
@@ -408,6 +437,7 @@ pub fn run_job(
                 StepResult::Skipped("Cancelled".into())
             }
             Err(e) => {
+                failed = true;
                 log.write(&format!("step failed: {}: {e}", step.title()));
                 if step.stops_job_on_failure() {
                     stopped = Some(format!("Skipped because \"{}\" failed", step.title()));
@@ -480,6 +510,83 @@ mod tests {
             events.last(),
             Some(&Event::JobFinished { cancelled: false })
         );
+    }
+
+    /// Wants every step before it to have worked.
+    struct Careful;
+
+    impl Step for Careful {
+        fn title(&self) -> String {
+            "careful".into()
+        }
+        fn preview(&mut self) -> Result<Preview> {
+            Ok(Preview::default())
+        }
+        fn run(&mut self, _ctx: &StepContext) -> Result<StepReport> {
+            Ok(StepReport::new("removed"))
+        }
+        fn needs_earlier_success(&self) -> bool {
+            true
+        }
+    }
+
+    fn careful_result(first_fails: bool) -> StepResult {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let steps: Vec<Box<dyn Step>> = vec![
+            Box::new(Fake {
+                name: "a",
+                fail: first_fails,
+            }),
+            Box::new(Careful),
+        ];
+        run_job(steps, tx, Arc::new(AtomicBool::new(false)), JobLog::none());
+        rx.iter()
+            .find_map(|e| match e {
+                Event::StepFinished { index: 1, result } => Some(result),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_careful_step_runs_only_after_a_clean_run() {
+        assert_eq!(
+            careful_result(false),
+            StepResult::Done(StepReport::new("removed"))
+        );
+        assert!(matches!(careful_result(true), StepResult::Skipped(_)));
+    }
+
+    /// Finishes, but with a warning (like an app that didn't install).
+    struct Warns;
+
+    impl Step for Warns {
+        fn title(&self) -> String {
+            "warns".into()
+        }
+        fn preview(&mut self) -> Result<Preview> {
+            Ok(Preview::default())
+        }
+        fn run(&mut self, _ctx: &StepContext) -> Result<StepReport> {
+            let mut report = StepReport::new("mostly");
+            report.warnings.push("Some files were not copied".into());
+            Ok(report)
+        }
+    }
+
+    #[test]
+    fn warnings_before_a_careful_step_skip_it_too() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let steps: Vec<Box<dyn Step>> = vec![Box::new(Warns), Box::new(Careful)];
+        run_job(steps, tx, Arc::new(AtomicBool::new(false)), JobLog::none());
+        let careful = rx
+            .iter()
+            .find_map(|e| match e {
+                Event::StepFinished { index: 1, result } => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        assert!(matches!(careful, StepResult::Skipped(_)), "{careful:?}");
     }
 
     #[test]

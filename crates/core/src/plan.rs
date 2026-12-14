@@ -19,6 +19,8 @@ pub enum Part {
     Drivers,
     Debloat,
     Snapshot,
+    /// Remove `C:\Windows.old` at the end of a restore (off unless ticked).
+    OldWindows,
 }
 
 impl Part {
@@ -32,6 +34,7 @@ impl Part {
             Part::Drivers => "drivers",
             Part::Debloat => "debloat",
             Part::Snapshot => "snapshot",
+            Part::OldWindows => "old-windows",
         }
     }
 
@@ -45,6 +48,7 @@ impl Part {
             Part::Drivers,
             Part::Debloat,
             Part::Snapshot,
+            Part::OldWindows,
         ]
         .into_iter()
         .find(|p| p.key().eq_ignore_ascii_case(key.trim()))
@@ -61,6 +65,7 @@ impl Part {
                 | Part::Drivers
                 | Part::Debloat
                 | Part::Snapshot
+                | Part::OldWindows
         )
     }
 }
@@ -289,6 +294,13 @@ pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
             None => crate::optimize::OptimizeChoice::from_profile(&opts.profile.optimize),
         };
         steps.extend(choice.steps()?);
+    }
+    // After everything is back, and only if it all worked (the step checks
+    // that itself): the old Windows was the safety net until now.
+    if opts.parts.contains(&Part::OldWindows)
+        && let Some(old) = crate::old_windows::find()
+    {
+        steps.push(Box::new(crate::old_windows::RemoveOldWindows::new(old)));
     }
     // Last: what the PC looks like freshly set up, for PC Health.
     if opts.parts.contains(&Part::Snapshot) {

@@ -265,7 +265,7 @@ pub fn windows_old() -> Option<PathBuf> {
 
 /// Setup can leave an empty `Windows.old` behind even after a clean install
 /// on a formatted drive, so only count it when the old system is inside.
-fn holds_old_windows(path: &std::path::Path) -> bool {
+pub(crate) fn holds_old_windows(path: &std::path::Path) -> bool {
     path.join("Windows").is_dir() || path.join("Users").is_dir()
 }
 

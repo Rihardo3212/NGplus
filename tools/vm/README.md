@@ -152,6 +152,15 @@ to the backup drive. Run it inside the VM only; never on your own PC.
    `C:\$WINDOWS.~BT\Sources\Panther\setupact.log` (if still there) for
    `UnattendSearch` and `Unattend.xml`, and check whether the new
    `C:\Windows\Panther\unattend.xml` is NewGame+'s.
+8. **Remove the old Windows.** On **After reset** the choice shows up last,
+   unticked. First make the restore fail on purpose: tick it, and make a
+   step fail (for example, Hyper-V Manager > Settings > Network Adapter >
+   Not connected, so the app installs fail). The last step must say it was
+   skipped, and `C:\Windows.old` must still be there. Then connect the
+   network and run the restore again with it ticked: it runs last, under
+   the job's one admin prompt. Afterwards `C:\Windows.old` is gone, and
+   `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Previous Installations`
+   has no `StateFlags6578` value left.
 
 The command line does the same:
 
