@@ -7,6 +7,8 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-14
+
 ### Added
 - **Remove the old Windows** on *After reset* (and `ngplus restore --only
   ...,old-windows`): when `C:\Windows.old` holds your previous Windows,
@@ -621,7 +623,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.1...v0.15.0
