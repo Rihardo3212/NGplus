@@ -87,7 +87,7 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 12 | Choose single apps, game saves and settings to leave out, with warnings | ✅ Done (v0.13.0) |
 | 13 | Goldberg Steam emulator saves backed up and restored | ✅ Done (v0.15.0) |
 | 14 | App installs behind the one admin prompt, mouse and dark mode apply at once | ✅ Done (v0.16.0) |
-| 15 | Reinstall from an ISO without the Microsoft account (also offline) | 🧪 Built, VM test pending |
+| 15 | Reinstall from an ISO without the Microsoft account (also offline); apps to install yourself listed in the app | ✅ Done (v0.17.0), VM test pending |
 
 The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design/).
 

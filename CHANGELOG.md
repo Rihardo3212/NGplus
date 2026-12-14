@@ -7,6 +7,8 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-14
+
 ### Added
 - **Reinstall from an ISO** on *Ready to reset* (and `ngplus iso-setup`):
   Windows setup started from a mounted ISO inside Windows now also skips
@@ -21,7 +23,8 @@ Versions below 1.0 are pre-releases for testing.
   drive for setup to find, and starts setup.exe with no options. You still
   choose what to keep in setup (pick Nothing; the old Windows goes to
   `C:\Windows.old`). **Remove the answer file** takes it away again if you
-  change your mind before setup restarts the PC.
+  change your mind before setup restarts the PC. Covered by tests; a full
+  reinstall test in a virtual machine is still to come.
 - *After reset* lists the apps you have to install yourself (the ones
   winget can't install) under Apps when you open a backup, with a link to
   the same list as a text file. Before, it only showed once, at the end of
@@ -606,7 +609,9 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.9...v0.14.0
