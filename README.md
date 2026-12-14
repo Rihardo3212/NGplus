@@ -43,7 +43,7 @@ NewGame+ turns it into two steps:
 | 🔧 | **Drivers** | Finds your graphics card, processor and motherboard, installs the NVIDIA app or Intel Driver & Support Assistant with winget, and opens the right driver pages (after Windows Update) |
 | 🩺 | **PC Health** | Shows what crept in since your fresh install (startup apps, services, tasks, programs), turns it off with one click (always undoable), clears temp files and shader caches, and can check once a week by itself |
 | 🧭 | **Reset guide** | Walks you through reinstalling from an ISO, *Reset this PC* or a USB stick, with the right warnings. Afterwards *After reset* can remove the old Windows (`C:\Windows.old`) once everything is back, if you tick it |
-| 💾 | **Prepare USB** | Makes a Windows setup USB skip the Microsoft account and privacy screens, make a local account with the name you pick, and open NewGame+ at the first sign-in (you still pick the disk). **Reinstall from an ISO** does the same for setup started from a mounted ISO inside Windows (you still pick what to keep) |
+| 💾 | **Prepare USB** | Makes a Windows setup USB skip the Microsoft account and privacy screens, make a local account with the name you pick, and open NewGame+ at the first sign-in (you still pick the disk). **Reinstall from an ISO** does the same for setup started from a mounted ISO inside Windows (you still pick the partition Windows is on) |
 
 ## Principles
 
@@ -87,7 +87,7 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 12 | Choose single apps, game saves and settings to leave out, with warnings | ✅ Done (v0.13.0) |
 | 13 | Goldberg Steam emulator saves backed up and restored | ✅ Done (v0.15.0) |
 | 14 | App installs behind the one admin prompt, mouse and dark mode apply at once | ✅ Done (v0.16.0) |
-| 15 | Reinstall from an ISO without the Microsoft account (also offline); apps to install yourself listed in the app | ✅ Done (v0.17.0), VM test pending |
+| 15 | Reinstall from an ISO without the Microsoft account (also offline); apps to install yourself listed in the app | ✅ Done (v0.17.0), fixed for Windows 11 24H2+ setup after a VM test (unreleased) |
 | 16 | Remove the old Windows (`C:\Windows.old`) after a restore, only if everything worked | ✅ Done (v0.18.0), VM test pending |
 
 The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design/).

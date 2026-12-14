@@ -3,20 +3,29 @@
 //! install also skips the Microsoft account and privacy screens and opens
 //! NewGame+ at the first sign-in.
 //!
-//! Microsoft's "Windows Setup Command-Line Options" mark `/Unattend` as not
-//! applicable when setup.exe is started from Windows 10 or later, and `/Auto`
-//! can't be used together with an answer file. What setup does read in that
-//! case (a "downlevel" installation) is `%WINDIR%\Panther\Unattend\Unattend.xml`
-//! ("Windows Setup Automation Overview", implicit answer file search order:
-//! that folder is searched "only on downlevel installations"). So NewGame+
-//! writes the answer file there (admin rights), copies itself to a drive that
-//! survives the reinstall (the backup drive), and starts setup.exe with no
-//! options. The answer file's specialize and oobeSystem passes are the ones
-//! that matter here; its windowsPE part only accepts the license.
+//! NewGame+ writes the answer file to `%WINDIR%\Panther\Unattend\Unattend.xml`
+//! (admin rights), copies itself to a drive that survives the reinstall (the
+//! backup drive), and starts `setup.exe /Unattend:<that file>`.
 //!
-//! The user still chooses what to keep in setup. "Keep nothing" moves the
-//! old Windows and its files into `C:\Windows.old`; NewGame+ never picks for
-//! them (`/Auto Clean` would, and it can't be combined with an answer file).
+//! The answer file has to be on the command line. Microsoft's docs list
+//! `%WINDIR%\Panther\Unattend` in the implicit search order "only on
+//! downlevel installations", but the setup of Windows 11 24H2 and later
+//! (SetupHost 10.0.26100.9445, tested in a Hyper-V VM and on a real PC)
+//! never looks there: started with no options it shows its normal pages and
+//! the Microsoft account comes back. Started with `/Unattend:<path>` its log
+//! says "UnattendFindAnswerFile: ... meets criteria for an explicitly
+//! provided unattend file", and the specialize and oobeSystem passes run in
+//! the new Windows. ("SetupHost: Automation information not found" is logged
+//! either way.)
+//!
+//! With the answer file setup runs as a clean install rather than an
+//! in-place one: language, keyboard, product key, edition, then "Select
+//! location to install Windows 11", where the user picks the partition
+//! Windows is on now (setup won't let it be deleted while it's in use). No
+//! "Change what to keep" page. Setup moves the user folders into
+//! `C:\Windows.old\Users`; other folders in the root of `C:` stay where they
+//! are. NewGame+ never picks the disk: the answer file has no
+//! `DiskConfiguration` or `InstallTo`.
 //!
 //! Nothing is deleted: an answer file that is already there and not ours is
 //! renamed first, and "remove" only removes NewGame+'s own files and puts the
@@ -267,11 +276,22 @@ fn copied_files(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Starts `setup.exe` with no options; setup asks for admin rights itself.
-pub fn start_setup(setup: &Path) -> Result<()> {
+/// The options setup.exe is started with: just the answer file.
+pub fn setup_args(answer: &Path) -> String {
+    let path = answer.to_string_lossy();
+    if path.contains(char::is_whitespace) {
+        format!("\"/Unattend:{path}\"")
+    } else {
+        format!("/Unattend:{path}")
+    }
+}
+
+/// Starts `setup.exe /Unattend:<answer>`; setup asks for admin rights itself.
+pub fn start_setup(setup: &Path, answer: &Path) -> Result<()> {
     let script = format!(
-        "Start-Process -FilePath {}",
-        crate::process::ps_quote(&setup.to_string_lossy())
+        "Start-Process -FilePath {} -ArgumentList {}",
+        crate::process::ps_quote(&setup.to_string_lossy()),
+        crate::process::ps_quote(&setup_args(answer))
     );
     let out = crate::process::powershell(&script)?;
     if out.success() {
@@ -294,7 +314,8 @@ pub struct IsoSetupStep {
     copy_to: Option<PathBuf>,
     account: String,
     writer: Writer,
-    launch: fn(&Path) -> Result<()>,
+    /// Starts setup.exe (first) with the answer file (second).
+    launch: fn(&Path, &Path) -> Result<()>,
 }
 
 impl IsoSetupStep {
@@ -320,7 +341,11 @@ impl IsoSetupStep {
 
     /// Writes into `dir` instead of [`answer_dir`] and starts `launch`
     /// instead of setup (tests).
-    pub fn for_test(mut self, dir: impl Into<PathBuf>, launch: fn(&Path) -> Result<()>) -> Self {
+    pub fn for_test(
+        mut self,
+        dir: impl Into<PathBuf>,
+        launch: fn(&Path, &Path) -> Result<()>,
+    ) -> Self {
         self.writer = Writer::Direct(dir.into());
         self.launch = launch;
         self
@@ -328,6 +353,20 @@ impl IsoSetupStep {
 
     fn setup_exe(&self) -> PathBuf {
         self.media.join("setup.exe")
+    }
+
+    fn answer(&self) -> PathBuf {
+        self.writer.dir().join(ANSWER_NAME)
+    }
+
+    /// The partition to pick in setup, when it can be found (not in tests).
+    fn windows_partition(&self) -> Option<crate::reset_guide::WindowsPartition> {
+        match self.writer {
+            Writer::Admin => crate::reset_guide::windows_partition()
+                .inspect_err(|e| tracing::warn!(%e, "Windows partition"))
+                .ok(),
+            Writer::Direct(_) => None,
+        }
     }
 
     fn check(&self) -> Result<AnswerState> {
@@ -369,7 +408,7 @@ impl Step for IsoSetupStep {
 
     fn preview(&mut self) -> Result<Preview> {
         let state = self.check()?;
-        let answer = self.writer.dir().join(ANSWER_NAME);
+        let answer = self.answer();
         let mut items = Vec::new();
         if state.other {
             items.push(
@@ -413,23 +452,50 @@ impl Step for IsoSetupStep {
         }
         items.push(PreviewItem::new(
             ItemKind::Add,
-            format!("Start {}", self.setup_exe().display()),
-            "with no options: every choice in setup stays yours",
+            format!(
+                "Start {} {}",
+                self.setup_exe().display(),
+                setup_args(&answer)
+            ),
+            "setup only reads the answer file when it is started this way; \
+             it then installs Windows fresh instead of upgrading",
         ));
+        let edition = crate::system::windows_version().name;
         items.push(PreviewItem::new(
             ItemKind::Manual,
-            "In setup choose Change what to keep → Nothing",
+            "In setup: language and keyboard, then \"I don't have a product key\"",
+            if edition.is_empty() {
+                "if it asks for the edition, pick the one this PC has now: \
+                 Windows normally activates again by itself"
+                    .to_string()
+            } else {
+                format!(
+                    "if it asks for the edition, pick {edition} (what this PC has now): \
+                     Windows normally activates again by itself"
+                )
+            },
+        ));
+        let drive = crate::paths::windows_drive();
+        let partition = self.windows_partition();
+        items.push(PreviewItem::new(
+            ItemKind::Manual,
+            match &partition {
+                Some(p) => format!(
+                    "Where to install: pick {}, where Windows is now ({drive})",
+                    p.describe()
+                ),
+                None => format!("Where to install: pick the partition Windows is on now ({drive})"),
+            },
             format!(
-                "the old Windows and your files are moved to {}\\Windows.old, not deleted; \
-                 After reset can remove it once everything is back. The answer file is made \
-                 for this choice",
-                crate::paths::windows_drive()
+                "don't delete or format anything. Your user folders are moved to \
+                 {drive}\\Windows.old\\Users, not deleted; other folders in {drive}\\ stay where \
+                 they are. After reset can remove Windows.old once everything is back"
             ),
         ));
         items.push(PreviewItem::new(
             ItemKind::Info,
             "Still up to you in setup",
-            "what to keep, then region and keyboard",
+            "language, keyboard, edition and where to install, then region and keyboard",
         ));
         if let Some(root) = &self.copy_to {
             items.push(PreviewItem::new(
@@ -463,17 +529,24 @@ impl Step for IsoSetupStep {
         let done = self.writer.apply(Some(&self.account))?;
         ctx.log(&done);
         ctx.progress(0.9, "Starting Windows setup…");
-        (self.launch)(&self.setup_exe()).map_err(|e| {
+        let answer = self.answer();
+        (self.launch)(&self.setup_exe(), &answer).map_err(|e| {
             Error::Message(format!(
-                "{e}. The answer file is in place: start setup.exe from {} yourself, \
+                "{e}. The answer file is in place: start {} {} yourself, \
                  or use Remove the answer file.",
-                self.media.display()
+                self.setup_exe().display(),
+                setup_args(&answer)
             ))
         })?;
-        ctx.log(format!("started {}", self.setup_exe().display()));
+        ctx.log(format!(
+            "started {} {}",
+            self.setup_exe().display(),
+            setup_args(&answer)
+        ));
         ctx.progress(1.0, "Done");
-        let mut report =
-            StepReport::new("Windows setup started. Choose Change what to keep → Nothing in it");
+        let mut report = StepReport::new(
+            "Windows setup started. Where to install, pick the partition Windows is on now",
+        );
         if state.other {
             report.warnings.push(format!(
                 "The earlier answer file is kept as \"{KEPT_NAME}\"."
@@ -621,7 +694,7 @@ mod tests {
         step.run(&StepContext::new(0, &tx, &cancel, &log))
     }
 
-    fn no_launch(_: &Path) -> Result<()> {
+    fn no_launch(_: &Path, _: &Path) -> Result<()> {
         Ok(())
     }
 
@@ -672,8 +745,11 @@ mod tests {
     fn writes_the_prepare_usb_answer_file() {
         let f = fixture();
         static LAUNCHED: AtomicUsize = AtomicUsize::new(0);
-        fn launch(setup: &Path) -> Result<()> {
+        fn launch(setup: &Path, answer: &Path) -> Result<()> {
             assert!(setup.ends_with("setup.exe"));
+            // Setup only reads the answer file it is given.
+            assert!(answer.ends_with(ANSWER_NAME));
+            assert!(answer.is_file());
             LAUNCHED.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -684,11 +760,19 @@ mod tests {
         assert!(!f.answers.exists());
         assert!(!f.backup.join(SETUP_DIR).exists());
         assert_eq!(LAUNCHED.load(Ordering::SeqCst), 0);
-        // It says the user picks what to keep, and that the answer file
+        // It says the user picks where to install, what happens to their
+        // files, that setup gets the answer file, and that the answer file
         // needs admin rights.
         assert!(preview.items.iter().any(|i| i.kind == ItemKind::Manual
-            && i.label.contains("Nothing")
-            && i.detail.contains("Windows.old")));
+            && i.label.contains("Where to install")
+            && i.detail.contains(r"Windows.old\Users")));
+        assert!(preview.items.iter().any(|i| i.label.contains("/Unattend:")));
+        assert!(
+            !preview
+                .items
+                .iter()
+                .any(|i| i.label.contains("what to keep"))
+        );
         assert!(preview.items.iter().any(|i| i.needs_admin));
 
         ctx_run(&mut step).unwrap();
@@ -755,6 +839,24 @@ mod tests {
         assert!(text.contains("<Name>Gamer &amp; Co</Name>"));
         assert!(text.contains(r"/v AutoAdminLogon /t REG_SZ /d 0 /f"));
         assert!(text.contains(r#""%USERPROFILE%\Desktop\NewGame+.exe""#));
+        // The empty folder goes even when there was no copy to move: in
+        // "if exist ... & rmdir" the rmdir would be part of the if.
+        assert!(text.contains(
+            r#"<CommandLine>cmd.exe /c rmdir "%ProgramData%\NewGamePlus-setup"</CommandLine>"#
+        ));
+        assert!(!text.contains("&amp; rmdir"));
+    }
+
+    #[test]
+    fn setup_gets_the_answer_file_on_its_command_line() {
+        assert_eq!(
+            setup_args(Path::new(r"C:\Windows\Panther\Unattend\Unattend.xml")),
+            r"/Unattend:C:\Windows\Panther\Unattend\Unattend.xml"
+        );
+        assert_eq!(
+            setup_args(Path::new(r"D:\My Windows\Panther\Unattend\Unattend.xml")),
+            r#""/Unattend:D:\My Windows\Panther\Unattend\Unattend.xml""#
+        );
     }
 
     #[test]
@@ -864,13 +966,14 @@ mod tests {
     #[test]
     fn a_failed_launch_says_the_answer_file_is_there() {
         let f = fixture();
-        fn fail(_: &Path) -> Result<()> {
+        fn fail(_: &Path, _: &Path) -> Result<()> {
             Err(Error::msg("could not start setup"))
         }
         let mut step = IsoSetupStep::new(&f.media, &f.exe, None, "Alex").for_test(&f.answers, fail);
         step.preview().unwrap();
         let err = ctx_run(&mut step).unwrap_err().to_string();
         assert!(err.contains("Remove the answer file"), "{err}");
+        assert!(err.contains("/Unattend:"), "{err}");
         assert!(AnswerState::read(&f.answers).ours);
     }
 }

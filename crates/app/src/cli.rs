@@ -148,7 +148,8 @@ pub enum Command {
     },
     /// Reinstall Windows from a mounted ISO without the Microsoft account:
     /// puts the Prepare USB answer file in C:\Windows\Panther\Unattend
-    /// (admin) and starts setup.exe. You still choose what to keep.
+    /// (admin) and starts setup.exe /Unattend with it. Setup installs fresh:
+    /// you pick the partition Windows is on now.
     IsoSetup {
         /// The mounted ISO's drive, e.g. E:. Found automatically if there is
         /// only one.

@@ -257,6 +257,38 @@ pub fn system_disk() -> Result<SystemDisk> {
         .ok_or_else(|| Error::msg("could not find the disk Windows is on"))
 }
 
+/// The partition Windows is on, as Windows setup's "where to install" page
+/// names it ("Disk 0 Partition 3").
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WindowsPartition {
+    pub disk: u32,
+    pub number: u32,
+    pub size: u64,
+}
+
+impl WindowsPartition {
+    /// "Disk 0 Partition 3 (238 GB)"
+    pub fn describe(&self) -> String {
+        format!(
+            "Disk {} Partition {} ({})",
+            self.disk,
+            self.number,
+            format_bytes(self.size)
+        )
+    }
+}
+
+pub fn windows_partition() -> Result<WindowsPartition> {
+    let parts: Vec<WindowsPartition> = process::powershell_json(
+        "$p = Get-Partition -DriveLetter ($env:SystemDrive.TrimEnd(':'))
+         [pscustomobject]@{ disk = [uint32]$p.DiskNumber; number = [uint32]$p.PartitionNumber; size = [uint64]$p.Size }",
+    )?;
+    parts
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::msg("could not find the partition Windows is on"))
+}
+
 /// `C:\Windows.old` from the previous install, if it's there.
 pub fn windows_old() -> Option<PathBuf> {
     let path = PathBuf::from(format!(r"{}\Windows.old", crate::paths::windows_drive()));

@@ -37,7 +37,8 @@ export global ReadyState {
     callback usb-confirm();
     callback usb-cancel();
     // Reinstall from an ISO without the Microsoft account: the answer file
-    // in C:\Windows\Panther\Unattend, then setup. Stages as for the USB.
+    // in C:\Windows\Panther\Unattend, then setup.exe /Unattend with it.
+    // Stages as for the USB.
     in-out property <int> answer-stage;
     in-out property <bool> answer-removing;
     // NewGame+'s answer file is in place (setup hasn't run yet).
@@ -215,7 +216,7 @@ export component ReadyView inherits VerticalLayout {
                 font-size: Theme.font-size-small;
             }
             Warning {
-                text: @tr("In setup choose Change what to keep → Nothing.");
+                text: @tr("With Start setup, choose Change what to keep → Nothing in setup.");
             }
 
             Rectangle {
@@ -232,13 +233,13 @@ export component ReadyView inherits VerticalLayout {
                 }
 
                 MutedText {
-                    text: @tr("Also without internet. Makes a local account with no password, then opens NewGame+. Windows asks for admin permission once.");
+                    text: @tr("Also without internet. Makes a local account with no password, then opens NewGame+. Setup installs Windows fresh: you pick the partition Windows is on now. Windows asks for admin permission once.");
                     font-size: Theme.font-size-small;
                     wrap: word-wrap;
                 }
 
                 if ReadyState.answer-present && ReadyState.answer-stage == 0: Text {
-                    text: @tr("The answer file is in place: setup started from this PC uses it.");
+                    text: @tr("The answer file is in place. Only setup started with Reinstall from an ISO uses it.");
                     color: Theme.accent;
                     wrap: word-wrap;
                     font-size: Theme.font-size-small;

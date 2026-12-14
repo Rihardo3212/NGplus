@@ -4,7 +4,8 @@
 
   Windows setup reads this file from the root of the USB stick (Prepare USB)
   or, when setup is started from a mounted ISO inside Windows, from
-  %WINDIR%\Panther\Unattend\Unattend.xml (Reinstall from an ISO). It:
+  %WINDIR%\Panther\Unattend\Unattend.xml, which NewGame+ passes to it with
+  setup.exe /Unattend:<path> (Reinstall from an ISO). It:
   - skips the license, PC maker, Microsoft account, account and privacy
     ("Express settings") screens. You still choose the language, the
     edition and the disk to install to;
@@ -29,7 +30,9 @@
   Without the account setup has no page left to make one, and without the
   first sign-in it waits at the sign-in screen until it gives up and starts
   over;
-  Microsoft-Windows-Shell-Setup/FirstLogonCommands. The last one turns
+  Microsoft-Windows-Shell-Setup/FirstLogonCommands. The folder of the copy
+  is removed in a command of its own: specialize always makes it, and in
+  "if exist ... & rmdir" cmd counts the rmdir as part of the if. The last one turns
   AutoAdminLogon off: when LogonCount runs out Windows removes the stored
   password but leaves AutoAdminLogon on, so once the user adds a password
   every start would show "The user name or password is incorrect". The
@@ -101,15 +104,20 @@
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
           <Description>Move NewGame+ to the desktop of the new account</Description>
-          <CommandLine>cmd.exe /c if exist "%ProgramData%\NewGamePlus-setup\NewGame+.exe" move /y "%ProgramData%\NewGamePlus-setup\NewGame+.exe" "%USERPROFILE%\Desktop\NewGame+.exe" &amp; rmdir "%ProgramData%\NewGamePlus-setup"</CommandLine>
+          <CommandLine>cmd.exe /c if exist "%ProgramData%\NewGamePlus-setup\NewGame+.exe" move /y "%ProgramData%\NewGamePlus-setup\NewGame+.exe" "%USERPROFILE%\Desktop\NewGame+.exe"</CommandLine>
         </SynchronousCommand>
         <SynchronousCommand wcm:action="add">
           <Order>2</Order>
+          <Description>Remove the copy's folder (only goes if empty)</Description>
+          <CommandLine>cmd.exe /c rmdir "%ProgramData%\NewGamePlus-setup"</CommandLine>
+        </SynchronousCommand>
+        <SynchronousCommand wcm:action="add">
+          <Order>3</Order>
           <Description>Open NewGame+ on After reset once the desktop shows</Description>
           <CommandLine>cmd.exe /c if exist "%USERPROFILE%\Desktop\NewGame+.exe" reg add HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /v NewGamePlus /t REG_SZ /d "cmd.exe /c start \"\" \"%USERPROFILE%\Desktop\NewGame+.exe\" --open after-reset" /f</CommandLine>
         </SynchronousCommand>
         <SynchronousCommand wcm:action="add">
-          <Order>3</Order>
+          <Order>4</Order>
           <Description>Sign in by itself only this once</Description>
           <CommandLine>reg.exe add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f</CommandLine>
         </SynchronousCommand>

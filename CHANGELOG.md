@@ -7,6 +7,25 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+### Fixed
+- **Reinstall from an ISO** didn't skip the Microsoft account: the setup of
+  Windows 11 24H2 and later never reads the answer file NewGame+ puts in
+  `C:\Windows\Panther\Unattend` when it is started with no options (its
+  log: "Automation information not found"). NewGame+ now starts
+  `setup.exe /Unattend:` with that file. Tested in a Hyper-V VM with the
+  same setup as a real reinstall (10.0.26100.9445): no network, Microsoft
+  account, license or privacy pages, and Windows signs in to the local
+  account by itself.
+- Setup with the answer file installs Windows fresh, so it no longer shows
+  "Change what to keep". The preview now walks through its pages instead:
+  "I don't have a product key", the edition this PC has, and on "Select
+  location to install Windows 11" the partition Windows is on now, named
+  the way setup names it ("Disk 0 Partition 3"). The old user folders end
+  up in `C:\Windows.old\Users`; other folders in `C:\` stay where they are.
+- An empty `C:\ProgramData\NewGamePlus-setup` folder was left behind when
+  there was no copy of NewGame+ to put on the desktop (Prepare USB and
+  Reinstall from an ISO).
+
 ## [0.18.0] - 2026-12-14
 
 ### Added

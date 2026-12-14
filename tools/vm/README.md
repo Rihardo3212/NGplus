@@ -100,8 +100,15 @@ second DVD drive:
 
 This is the route where Windows setup runs from a mounted ISO *inside*
 Windows (the "From an ISO" card on **Ready to reset**). NewGame+ puts the
-answer file in `C:\Windows\Panther\Unattend\Unattend.xml` and copies itself
-to the backup drive. Run it inside the VM only; never on your own PC.
+answer file in `C:\Windows\Panther\Unattend\Unattend.xml`, copies itself
+to the backup drive and starts `setup.exe /Unattend:` with that file.
+Run it inside the VM only; never on your own PC.
+
+Setup started with no options never reads that folder (Windows 11 24H2 and
+later; found on a real reinstall and confirmed in this VM on 2026-12-14
+with SetupHost 10.0.26100.9445), so the `/Unattend:` option is what makes
+it work. With it setup runs as a clean install: there is no "Change what
+to keep" page.
 
 1. Start from the **fresh** checkpoint, with the VM off. In an admin
    PowerShell on the host, make a second disk to act as the backup drive,
@@ -126,13 +133,19 @@ to the backup drive. Run it inside the VM only; never on your own PC.
 3. Type an account name (e.g. `tester`) and click **Reinstall from an
    ISO…**. Check the preview: it lists
    `C:\Windows\Panther\Unattend\Unattend.xml` (admin),
-   `D:\NewGamePlus-setup\ngplus.exe`, starting setup.exe with no options,
-   and the reminder to choose **Change what to keep → Nothing**. Nothing
-   is written yet (`Test-Path C:\Windows\Panther\Unattend` is `False`).
+   `D:\NewGamePlus-setup\ngplus.exe`, starting
+   `setup.exe /Unattend:C:\Windows\Panther\Unattend\Unattend.xml`, and
+   which partition to pick in setup (e.g. "Disk 0 Partition 3", the one
+   `C:` is on). Nothing is written yet
+   (`Test-Path C:\Windows\Panther\Unattend` is `False`).
 4. **Start setup**: Windows asks for admin permission once, then setup
    opens. Optional first: close setup, check **Remove the answer file**
    takes the file and `D:\NewGamePlus-setup` away again, then start over.
-5. In setup choose **Change what to keep → Nothing** and install.
+5. In setup: language, keyboard, **I don't have a product key**, the
+   edition, then on **Select location to install Windows 11** the
+   partition `C:` is on (it can't be deleted while in use; don't delete or
+   format anything). There is no license page and no "Change what to keep"
+   page.
 6. **Offline run** (the user's real reset hit "Oops, you've lost internet
    connection"): before setup restarts the VM, disconnect its network
    (Hyper-V Manager > Settings > Network Adapter > Virtual switch: Not
@@ -145,13 +158,20 @@ to the backup drive. Run it inside the VM only; never on your own PC.
    - Windows signs in to `tester` by itself without a password, only once,
    - `NewGame+.exe` is on the desktop and NewGame+ opens on **After
      reset**,
-   - `C:\Windows.old` holds the old Windows, and `D:` still has the backup.
+   - `C:\Windows.old\Users` holds the old user folders (the old Windows
+     itself isn't kept), folders in the root of `C:` stayed where they
+     were, and `D:` still has the backup,
+   - `C:\ProgramData\NewGamePlus-setup` is gone (also when NewGame+ was run
+     from `C:`, so there was no copy to move).
 
    If OOBE still asks for an account, look in
-   `C:\Windows.old\Windows\Panther\setupact.log` and
-   `C:\$WINDOWS.~BT\Sources\Panther\setupact.log` (if still there) for
-   `UnattendSearch` and `Unattend.xml`, and check whether the new
-   `C:\Windows\Panther\unattend.xml` is NewGame+'s.
+   `C:\$WINDOWS.~BT\Sources\Panther\setupact.log` (if still there) and
+   `C:\Windows\Panther\setupact.log` for `CmdLine` (it must list
+   `/Unattend:`), `UnattendFindAnswerFile` and `UnattendSearchExplicitPath`,
+   and check whether the new `C:\Windows\Panther\unattend.xml` is
+   NewGame+'s. These logs keep older installs' lines at the top, so look at
+   the last matches. "SetupHost: Automation information not found" shows up
+   even when the answer file was used.
 8. **Remove the old Windows.** On **After reset** the choice shows up last,
    unticked. First make the restore fail on purpose: tick it, and make a
    step fail (for example, Hyper-V Manager > Settings > Network Adapter >

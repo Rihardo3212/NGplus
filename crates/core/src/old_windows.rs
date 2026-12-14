@@ -3,7 +3,9 @@
 //!
 //! Windows setup started from inside Windows can't wipe the drive it runs
 //! from, so even "Keep nothing" moves the old Windows (and the old user
-//! folders) into `C:\Windows.old`; Windows deletes it by itself after 10
+//! folders) into `C:\Windows.old`. Reinstall from an ISO (a clean install
+//! onto the same partition) leaves only the old user folders there, in
+//! `C:\Windows.old\Users`. Windows deletes it by itself after 10
 //! days ("Delete your previous version of Windows", support.microsoft.com).
 //! Only a clean install from a USB stick after deleting the partition starts
 //! without one.
