@@ -458,7 +458,8 @@ impl Step for IsoSetupStep {
                 setup_args(&answer)
             ),
             "setup only reads the answer file when it is started this way; \
-             it then installs Windows fresh instead of upgrading",
+             it then installs Windows fresh instead of upgrading. Setup asks for \
+             admin permission itself",
         ));
         let edition = crate::system::windows_version().name;
         items.push(PreviewItem::new(

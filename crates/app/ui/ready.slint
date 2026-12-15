@@ -216,7 +216,7 @@ export component ReadyView inherits VerticalLayout {
                 font-size: Theme.font-size-small;
             }
             Warning {
-                text: @tr("With Start setup, choose Change what to keep → Nothing in setup.");
+                text: @tr("Start setup: choose Change what to keep → Nothing in setup. Reinstall from an ISO skips that page and asks where to install instead.");
             }
 
             Rectangle {
@@ -233,7 +233,7 @@ export component ReadyView inherits VerticalLayout {
                 }
 
                 MutedText {
-                    text: @tr("Also without internet. Makes a local account with no password, then opens NewGame+. Setup installs Windows fresh: you pick the partition Windows is on now. Windows asks for admin permission once.");
+                    text: @tr("Also without internet. Makes a local account with no password, then opens NewGame+. Setup installs Windows fresh: you pick the partition Windows is on now. Windows asks for admin permission twice: for NewGame+, then for setup.");
                     font-size: Theme.font-size-small;
                     wrap: word-wrap;
                 }

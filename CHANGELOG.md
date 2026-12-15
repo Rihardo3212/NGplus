@@ -15,13 +15,20 @@ Versions below 1.0 are pre-releases for testing.
   `setup.exe /Unattend:` with that file. Tested in a Hyper-V VM with the
   same setup as a real reinstall (10.0.26100.9445): no network, Microsoft
   account, license or privacy pages, and Windows signs in to the local
-  account by itself.
+  account by itself. Tested end to end with the button too: NewGame+ was
+  on the new desktop and opened on After reset, and Remove the old Windows
+  then removed the new kind of `Windows.old` (only `Users` in it).
 - Setup with the answer file installs Windows fresh, so it no longer shows
   "Change what to keep". The preview now walks through its pages instead:
   "I don't have a product key", the edition this PC has, and on "Select
   location to install Windows 11" the partition Windows is on now, named
   the way setup names it ("Disk 0 Partition 3"). The old user folders end
   up in `C:\Windows.old\Users`; other folders in `C:\` stay where they are.
+- The ISO card said Windows asks for admin permission once; it asks twice
+  (NewGame+, then setup). Its "Change what to keep → Nothing" hint now says
+  it's only for plain Start setup.
+- Remove the old Windows says that a Disk Cleanup window shows for a moment
+  (Cancel in it keeps the old Windows, and the step says so).
 - An empty `C:\ProgramData\NewGamePlus-setup` folder was left behind when
   there was no copy of NewGame+ to put on the desktop (Prepare USB and
   Reinstall from an ISO).

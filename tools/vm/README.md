@@ -138,7 +138,8 @@ to keep" page.
    which partition to pick in setup (e.g. "Disk 0 Partition 3", the one
    `C:` is on). Nothing is written yet
    (`Test-Path C:\Windows\Panther\Unattend` is `False`).
-4. **Start setup**: Windows asks for admin permission once, then setup
+4. **Start setup**: Windows asks for admin permission twice (NewGame+,
+   then setup.exe), then setup
    opens. Optional first: close setup, check **Remove the answer file**
    takes the file and `D:\NewGamePlus-setup` away again, then start over.
 5. In setup: language, keyboard, **I don't have a product key**, the

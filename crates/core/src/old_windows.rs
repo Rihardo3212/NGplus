@@ -188,7 +188,8 @@ impl Step for RemoveOldWindows {
                 PreviewItem::new(
                     ItemKind::Info,
                     "How",
-                    "Windows' own Disk Cleanup, \"Previous Windows installation(s)\"",
+                    "Windows' own Disk Cleanup, \"Previous Windows installation(s)\". \
+                     Its window shows for a moment; let it finish (Cancel keeps the old Windows)",
                 ),
             ],
         })
