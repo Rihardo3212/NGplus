@@ -7,6 +7,8 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-15
+
 ### Fixed
 - **Reinstall from an ISO** didn't skip the Microsoft account: the setup of
   Windows 11 24H2 and later never reads the answer file NewGame+ puts in
@@ -649,7 +651,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.15.0...v0.16.0
