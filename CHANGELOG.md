@@ -20,8 +20,9 @@ Versions below 1.0 are pre-releases for testing.
   "Standard" with Talon's look changes ticked. Talon's Windows Update step (feature updates
   delayed a year, drivers left out), wallpaper, browser and program installs and Group Policy
   are always off. The Xbox app and Game Bar are kept unless you untick that, and Edge is only
-  removed if you tick it. In After reset Talon runs first, so the apps and settings from the
-  backup come back after it.
+  removed if you tick it. The preview lists everything, including that Talon clears the
+  taskbar pins. In After reset Talon runs first, so the apps and settings from the backup come
+  back after it.
 
 ## [0.18.1] - 2026-12-15
 

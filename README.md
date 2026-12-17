@@ -166,7 +166,8 @@ in **After reset** ("Also run Talon").
   "Standard" if you tick Talon's look changes. NewGame+ always turns off Talon's Windows Update
   step (it delays feature updates by a year and leaves out drivers), its wallpaper, browser and
   program installs, and Group Policy. The Xbox app and Game Bar are kept unless you untick that;
-  Edge is only removed if you tick it.
+  Edge is only removed if you tick it. Talon also clears the taskbar pins when it removes OneDrive
+  and Outlook; the preview lists this.
 - In **After reset** Talon runs first, so your apps and settings from the backup come back after
   it and have the last word.
 

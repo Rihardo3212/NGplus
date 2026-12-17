@@ -470,6 +470,12 @@ pub fn preview_items(talon: &Talon, opts: &TalonOptions) -> Vec<PreviewItem> {
         )
         .admin(true),
         PreviewItem::new(
+            ItemKind::Remove,
+            "Taskbar pins",
+            "cleared, and the Task View button hidden (Talon does this when it removes OneDrive and Outlook)",
+        )
+        .admin(true),
+        PreviewItem::new(
             ItemKind::Change,
             "Privacy and ads",
             "telemetry, activity history, tips and suggestions, Bing in Start, Store search suggestions, ads in Settings and Edge off",

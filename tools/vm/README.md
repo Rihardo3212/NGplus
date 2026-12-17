@@ -82,7 +82,8 @@ Talon changes a lot and NewGame+ can't undo it, so test it only in the VM.
    - nothing changed under
      `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate` (Talon's
      update step was off),
-   - the taskbar and right-click menu look as before (no look changes),
+   - the right-click menu and taskbar alignment are as before (no look
+     changes; the taskbar pins are cleared, as the preview says),
    - `HKLM\Software\RavenTechnologiesGroup\Talon` has `Version` and
      `DebloatRanUtc` (Talon finished), and `talon.log` next to `Talon.exe`
      has no errors.
