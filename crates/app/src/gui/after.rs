@@ -1,6 +1,7 @@
 //! "After reset": find the backup, choose what to restore, preview, restore.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ngplus_core::apps::{ManualApp, SavedApps};
@@ -48,6 +49,10 @@ struct After {
     keep_both: bool,
     /// winget IDs that failed in the last restore.
     retry: Vec<String>,
+    /// `Talon.exe`, once found and checked.
+    talon: Option<PathBuf>,
+    /// "Also run Talon" (never ticked by itself).
+    talon_on: bool,
 }
 
 thread_local! {
@@ -66,6 +71,8 @@ thread_local! {
         folder_checked: Vec::new(),
         keep_both: false,
         retry: Vec::new(),
+        talon: None,
+        talon_on: false,
     });
 }
 
@@ -163,6 +170,30 @@ pub fn init(ui: &AppWindow) {
             with(|s| s.keep_both = !s.keep_both);
             render(&ui);
         }
+    });
+
+    let weak = ui.as_weak();
+    state.on_toggle_talon(move || {
+        if let Some(ui) = weak.upgrade() {
+            with(|s| s.talon_on = !s.talon_on && s.talon.is_some());
+            ui.global::<AfterState>().set_talon_on(with(|s| s.talon_on));
+            render(&ui);
+        }
+    });
+
+    let weak = ui.as_weak();
+    state.on_browse_talon(move || {
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let Some(file) = rfd::FileDialog::new()
+                .set_title("Find Talon.exe in the folder you unzipped Talon to")
+                .add_filter("Talon", &["exe"])
+                .pick_file()
+            else {
+                return;
+            };
+            check_talon(weak, Some(file), None);
+        });
     });
 
     let storage = ngplus_core::reset_guide::links().storage_settings;
@@ -367,6 +398,52 @@ fn pick(ui: &AppWindow, index: usize) {
         s.folder_checked = vec![true; s.folders.len()];
     });
     render(ui);
+    let weak = ui.as_weak();
+    let root = found.dir.root().to_path_buf();
+    std::thread::spawn(move || check_talon(weak, None, Some(root)));
+}
+
+/// Finds Talon (the picked file, the one remembered, or one in the backup
+/// folder, Downloads or the Desktop) on a worker thread and shows it.
+fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, backup: Option<PathBuf>) {
+    let remember = picked.is_some();
+    let exe = picked.or_else(|| Settings::load().talon.locate(backup.as_deref()));
+    let result = exe.map(|exe| ngplus_core::talon::check(&exe).map_err(|e| e.to_string()));
+    if let Some(Ok(t)) = &result
+        && remember
+    {
+        let mut settings = Settings::load();
+        settings.talon.path = Some(t.exe.display().to_string());
+        if let Err(e) = settings.save() {
+            tracing::warn!(%e, "could not save where Talon is");
+        }
+    }
+    let _ = weak.upgrade_in_event_loop(move |ui| {
+        let state = ui.global::<AfterState>();
+        let status = match result {
+            Some(Ok(t)) => {
+                let text = format!(
+                    "{} in {}. It runs first, so the apps and settings from your backup have the last word. Its options are on the Debloat & Optimize page.",
+                    t.describe(),
+                    t.dir().display()
+                );
+                with(|s| s.talon = Some(t.exe));
+                text
+            }
+            Some(Err(why)) => {
+                with(|s| s.talon = None);
+                why
+            }
+            None => {
+                with(|s| s.talon = None);
+                "Talon is an outside debloater NewGame+ can run here. To use it, unzip it into Downloads or the backup folder, or find Talon.exe.".into()
+            }
+        };
+        with(|s| s.talon_on &= s.talon.is_some());
+        state.set_talon_found(with(|s| s.talon.is_some()));
+        state.set_talon_on(with(|s| s.talon_on));
+        state.set_talon_status(status.into());
+    });
 }
 
 /// "Resident Evil 4", "Spotifast · 0.17.1" (see [`ManualApp::shown_version`]).
@@ -629,6 +706,11 @@ fn options(s: &After, preset: Preset) -> Option<RestoreOptions> {
         Conflict::Skip
     };
     opts.optimize = Some(OptimizeChoice::from_preset(preset, &s.profile.optimize));
+    if s.talon_on
+        && let Some(exe) = &s.talon
+    {
+        opts.talon = Some((exe.clone(), Settings::load().talon.options));
+    }
     Some(opts)
 }
 

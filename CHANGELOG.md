@@ -7,6 +7,22 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+### Added
+- **Talon** ([raventechnologiesgroup.com/talon](https://raventechnologiesgroup.com/talon)), an
+  outside debloater that goes further than NewGame+'s presets, can now be run from NewGame+:
+  the Talon card on **Debloat & Optimize**, "Also run Talon" with **Debloat & optimize** in
+  **After reset**, `ngplus talon` and `ngplus restore --talon`. You download and unzip Talon
+  yourself; NewGame+ finds it (Downloads, Desktop, the backup folder) or you pick `Talon.exe`,
+  and it checks the file says it's Talon. It runs unattended in the admin helper (no second
+  admin prompt), after a restore point it can't run without, and its log shows in the job.
+  NewGame+ can't undo Talon, and the preview says so first.
+- What Talon does follows its own presets, from its folder: "Standard (No Visual Changes)", or
+  "Standard" with Talon's look changes ticked. Talon's Windows Update step (feature updates
+  delayed a year, drivers left out), wallpaper, browser and program installs and Group Policy
+  are always off. The Xbox app and Game Bar are kept unless you untick that, and Edge is only
+  removed if you tick it. In After reset Talon runs first, so the apps and settings from the
+  backup come back after it.
+
 ## [0.18.1] - 2026-12-15
 
 ### Fixed

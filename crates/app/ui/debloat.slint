@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, IconPaths } from "icons.slint";
-import { Badge, BusyLine, Card, CardTitle, Check, Footer, JobView, MutedText, Notice, PageHeader, PreviewList, PrimaryButton, SecondaryButton } from "components.slint";
+import { Badge, BusyLine, Card, CardTitle, Check, Footer, JobView, LinkButton, MutedText, Notice, PageHeader, PreviewList, PrimaryButton, SecondaryButton } from "components.slint";
 import { PreviewSection } from "state.slint";
 
 export struct OptRow {
@@ -40,6 +40,140 @@ export global DebloatState {
     callback undo-all();
     callback run();
     callback finished();
+    // Talon, the optional outside debloater.
+    in-out property <bool> talon-found;
+    // "Talon 2026.9.26.18 · C:\...\Talon.exe", or why it can't be used.
+    in-out property <string> talon-status;
+    in-out property <bool> talon-checking;
+    in-out property <bool> talon-look;
+    in-out property <bool> talon-keep-xbox: true;
+    in-out property <bool> talon-remove-edge;
+    // true while the preview / job is Talon's.
+    in-out property <bool> talon-job;
+    callback talon-get();
+    callback talon-browse();
+    // 0 = look, 1 = keep Xbox, 2 = remove Edge
+    callback talon-option(int);
+    callback talon-preview();
+}
+
+component TalonCard inherits Card {
+    VerticalLayout {
+        padding: Theme.card-padding;
+        spacing: 10px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 10px;
+            CardTitle {
+                text: @tr("Talon");
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Badge {
+                    text: @tr("OUTSIDE TOOL");
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            LinkButton {
+                text: @tr("Get Talon");
+                clicked => {
+                    DebloatState.talon-get();
+                }
+            }
+
+            LinkButton {
+                text: @tr("Find Talon.exe…");
+                clicked => {
+                    DebloatState.talon-browse();
+                }
+            }
+        }
+
+        Text {
+            text: @tr("A debloater by Raven Technologies Group that goes further than the presets above: more apps, OneDrive, AI features and services. NewGame+ runs it unattended after a restore point, but can't undo it. Windows Update settings and your wallpaper are never changed.");
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+
+        if DebloatState.talon-checking: BusyLine {
+            text: @tr("Looking for Talon…");
+        }
+
+        if !DebloatState.talon-checking: Text {
+            text: DebloatState.talon-status;
+            color: DebloatState.talon-found ? Theme.accent-soft : Theme.text-muted;
+            font-size: Theme.font-size-small;
+            wrap: word-wrap;
+        }
+
+        if DebloatState.talon-found: VerticalLayout {
+            spacing: 6px;
+            Check {
+                text: @tr("Also Talon's look changes (taskbar on the left, older right-click menu, dark mode, Start pins cleared)");
+                checked: DebloatState.talon-look;
+                box-size: 18px;
+                toggled => {
+                    DebloatState.talon-option(0);
+                }
+            }
+
+            Check {
+                text: @tr("Keep the Xbox app and Game Bar");
+                checked: DebloatState.talon-keep-xbox;
+                box-size: 18px;
+                toggled => {
+                    DebloatState.talon-option(1);
+                }
+            }
+
+            Check {
+                text: @tr("Remove Microsoft Edge");
+                checked: DebloatState.talon-remove-edge;
+                box-size: 18px;
+                toggled => {
+                    DebloatState.talon-option(2);
+                }
+            }
+
+            if DebloatState.talon-remove-edge: HorizontalLayout {
+                padding-left: 28px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Can't be undone. Have another browser ready first.");
+                    color: Theme.warning;
+                    font-size: Theme.font-size-small;
+                    wrap: word-wrap;
+                }
+            }
+
+            if !DebloatState.talon-keep-xbox: HorizontalLayout {
+                padding-left: 28px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Some Game Pass and Xbox games need them.");
+                    color: Theme.warning;
+                    font-size: Theme.font-size-small;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            SecondaryButton {
+                text: @tr("Preview Talon");
+                enabled: DebloatState.talon-found && !DebloatState.talon-checking;
+                clicked => {
+                    DebloatState.talon-preview();
+                }
+            }
+        }
+    }
 }
 
 component PresetCard inherits Rectangle {
@@ -279,6 +413,8 @@ export component DebloatScreen inherits VerticalLayout {
             }
         }
 
+        TalonCard { }
+
         Rectangle {
             vertical-stretch: 1;
         }
@@ -308,7 +444,7 @@ export component DebloatScreen inherits VerticalLayout {
         PageHeader {
             eyebrow: @tr("DEBLOAT & OPTIMIZE");
             title: DebloatState.undoing ? @tr("Undo everything") : @tr("Check what will happen");
-            subtitle: DebloatState.undoing ? @tr("Optimizations go back to how they were and removed apps are reinstalled. Your own settings stay.") : @tr("Nothing has changed yet.");
+            subtitle: DebloatState.undoing ? @tr("Optimizations go back to how they were and removed apps are reinstalled. Your own settings stay.") : DebloatState.talon-job ? @tr("Nothing has changed yet. Talon's changes can only be undone with the restore point.") : @tr("Nothing has changed yet.");
             stages: [@tr("Choose"), @tr("Preview"), @tr("Apply")];
             stage: 1;
         }
@@ -335,7 +471,7 @@ export component DebloatScreen inherits VerticalLayout {
             }
 
             PrimaryButton {
-                text: DebloatState.undoing ? @tr("Undo now") : @tr("Apply now");
+                text: DebloatState.undoing ? @tr("Undo now") : DebloatState.talon-job ? @tr("Run Talon now") : @tr("Apply now");
                 enabled: !DebloatState.preparing;
                 clicked => {
                     DebloatState.run();
@@ -346,7 +482,7 @@ export component DebloatScreen inherits VerticalLayout {
 
     if DebloatState.stage == 2: JobView {
         eyebrow: @tr("DEBLOAT & OPTIMIZE");
-        running-title: DebloatState.undoing ? @tr("Putting things back…") : @tr("Optimizing…");
+        running-title: DebloatState.undoing ? @tr("Putting things back…") : DebloatState.talon-job ? @tr("Talon is running…") : @tr("Optimizing…");
         done-title: DebloatState.undoing ? @tr("Back to how it was") : @tr("Leaner and faster");
         finished-text: @tr("Done");
         finished-clicked => {

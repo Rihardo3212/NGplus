@@ -1,8 +1,10 @@
 //! "Debloat & Optimize": pick a preset (or tick things one by one), preview,
-//! apply; or undo everything.
+//! apply; or undo everything. Talon, an outside debloater, can be run from
+//! here too.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ngplus_core::backup_dir::plural;
@@ -12,6 +14,7 @@ use ngplus_core::job::{JobLog, Step};
 use ngplus_core::optimize::{self, AppStatus, OptimizeChoice, Status, TweakStatus};
 use ngplus_core::profile::OptimizeConfig;
 use ngplus_core::settings::Settings;
+use ngplus_core::talon::{self, TalonOptions, TalonStep};
 use ngplus_core::tweaks::{Preset, current_build};
 use slint::{ComponentHandle, SharedString};
 
@@ -29,6 +32,8 @@ struct Debloat {
     cfg: OptimizeConfig,
     steps: Arc<Mutex<Vec<Box<dyn Step>>>>,
     scanning: bool,
+    /// `Talon.exe`, once found and checked.
+    talon: Option<PathBuf>,
 }
 
 thread_local! {
@@ -72,6 +77,7 @@ pub fn init(ui: &AppWindow) {
     state.on_make_preview(move || {
         if let Some(ui) = weak.upgrade() {
             let choice = with(|s| chosen(s));
+            ui.global::<DebloatState>().set_talon_job(false);
             prepare(&ui, false, move || choice.steps());
         }
     });
@@ -79,7 +85,57 @@ pub fn init(ui: &AppWindow) {
     let weak = ui.as_weak();
     state.on_undo_all(move || {
         if let Some(ui) = weak.upgrade() {
+            ui.global::<DebloatState>().set_talon_job(false);
             prepare(&ui, true, optimize::undo_all_steps);
+        }
+    });
+
+    state.on_talon_get(|| super::open_url(talon::PAGE));
+
+    let weak = ui.as_weak();
+    state.on_talon_browse(move || {
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let Some(file) = rfd::FileDialog::new()
+                .set_title("Find Talon.exe in the folder you unzipped Talon to")
+                .add_filter("Talon", &["exe"])
+                .pick_file()
+            else {
+                return;
+            };
+            check_talon(weak, Some(file), true);
+        });
+    });
+
+    let weak = ui.as_weak();
+    state.on_talon_option(move |i| {
+        if let Some(ui) = weak.upgrade() {
+            let state = ui.global::<DebloatState>();
+            match i {
+                0 => state.set_talon_look(!state.get_talon_look()),
+                1 => state.set_talon_keep_xbox(!state.get_talon_keep_xbox()),
+                _ => state.set_talon_remove_edge(!state.get_talon_remove_edge()),
+            }
+            let options = talon_options(&ui);
+            let mut settings = Settings::load();
+            settings.talon.options = options;
+            if let Err(e) = settings.save() {
+                tracing::warn!(%e, "could not save Talon options");
+            }
+        }
+    });
+
+    let weak = ui.as_weak();
+    state.on_talon_preview(move || {
+        if let Some(ui) = weak.upgrade() {
+            let Some(exe) = with(|s| s.talon.clone()) else {
+                return;
+            };
+            let options = talon_options(&ui);
+            ui.global::<DebloatState>().set_talon_job(true);
+            prepare(&ui, false, move || {
+                Ok(vec![Box::new(TalonStep::new(exe, options)) as Box<dyn Step>])
+            });
         }
     });
 
@@ -103,12 +159,65 @@ pub fn on_enter(ui: &AppWindow) {
     if ui.global::<DebloatState>().get_stage() != 0 {
         return;
     }
-    let cfg = Settings::load().load_profile().optimize;
+    let settings = Settings::load();
+    let cfg = settings.load_profile().optimize;
     let preset = optimize::profile_preset(&cfg);
-    ui.global::<DebloatState>()
-        .set_preset_index(preset_index(preset));
+    let state = ui.global::<DebloatState>();
+    state.set_preset_index(preset_index(preset));
+    let o = settings.talon.options;
+    state.set_talon_look(o.look);
+    state.set_talon_keep_xbox(o.keep_xbox);
+    state.set_talon_remove_edge(o.remove_edge);
     with(|s| s.cfg = cfg);
     scan(ui);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || check_talon(weak, None, false));
+}
+
+fn talon_options(ui: &AppWindow) -> TalonOptions {
+    let state = ui.global::<DebloatState>();
+    TalonOptions {
+        look: state.get_talon_look(),
+        keep_xbox: state.get_talon_keep_xbox(),
+        remove_edge: state.get_talon_remove_edge(),
+    }
+}
+
+/// Finds Talon (or checks the file the user picked) on a worker thread and
+/// shows the result. A picked file that checks out is remembered.
+fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, remember: bool) {
+    let _ = weak.upgrade_in_event_loop(|ui| ui.global::<DebloatState>().set_talon_checking(true));
+    let exe = picked.or_else(|| Settings::load().talon.locate(None));
+    let result = match &exe {
+        Some(exe) => talon::check(exe).map_err(|e| e.to_string()),
+        None => Err(format!(
+            "Talon isn't in Downloads or on the Desktop. Get it from Talon's page, unzip it, then find Talon.exe. ({})",
+            talon::PAGE
+        )),
+    };
+    if let (Ok(t), true) = (&result, remember) {
+        let mut settings = Settings::load();
+        settings.talon.path = Some(t.exe.display().to_string());
+        if let Err(e) = settings.save() {
+            tracing::warn!(%e, "could not save where Talon is");
+        }
+    }
+    let _ = weak.upgrade_in_event_loop(move |ui| {
+        let state = ui.global::<DebloatState>();
+        state.set_talon_checking(false);
+        match result {
+            Ok(t) => {
+                state.set_talon_found(true);
+                state.set_talon_status(format!("{} · {}", t.describe(), t.exe.display()).into());
+                with(|s| s.talon = Some(t.exe));
+            }
+            Err(why) => {
+                state.set_talon_found(false);
+                state.set_talon_status(why.into());
+                with(|s| s.talon = None);
+            }
+        }
+    });
 }
 
 /// Reads this PC (registry, power plans, services, installed apps) on a

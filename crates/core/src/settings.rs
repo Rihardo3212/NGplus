@@ -33,6 +33,30 @@ pub struct Settings {
     pub extra_folders: Vec<crate::profile::FolderSpec>,
     /// What the user unticked in Before reset, so it stays unticked.
     pub left_out: LeftOut,
+    /// Talon, the optional outside debloater (see [`crate::talon`]).
+    pub talon: TalonSettings,
+}
+
+/// Where Talon is and what it should do.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TalonSettings {
+    /// `Talon.exe` the user picked; when unset (or gone) it's looked for.
+    pub path: Option<String>,
+    pub options: crate::talon::TalonOptions,
+}
+
+impl TalonSettings {
+    /// The picked `Talon.exe` if it's still a Talon folder, otherwise the
+    /// newest one in the backup folder, Downloads or the Desktop. Only
+    /// looks at files.
+    pub fn locate(&self, backup: Option<&Path>) -> Option<PathBuf> {
+        self.path
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|p| crate::talon::check_folder(p).is_ok())
+            .or_else(|| crate::talon::find(&crate::talon::search_places(backup)))
+    }
 }
 
 /// Items left out of the backup on purpose.
@@ -58,6 +82,7 @@ impl Default for Settings {
             last_backup: None,
             extra_folders: Vec::new(),
             left_out: LeftOut::default(),
+            talon: TalonSettings::default(),
         }
     }
 }

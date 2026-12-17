@@ -39,7 +39,7 @@ NewGame+ turns it into two steps:
 | 🕹️ | **Game folders** | Games on other drives don't need downloading again: Epic installs are re-linked for you, and Steam and GOG get step-by-step instructions for each folder |
 | 📁 | **Folders** | Any folders you pick, with exclude patterns; paths work for any username |
 | ⚙️ | **Settings** | Dark mode, file extensions, taskbar alignment, mouse acceleration, the Sticky Keys pop-up and more, re-applied after the reset |
-| ⚡ | **Debloat & Optimize** | Light / Recommended / Custom presets: remove preinstalled apps, turn off ads, tips, Bing search, Copilot and Recall |
+| ⚡ | **Debloat & Optimize** | Light / Recommended / Custom presets: remove preinstalled apps, turn off ads, tips, Bing search, Copilot and Recall. Optionally runs [Talon](https://raventechnologiesgroup.com/talon) too, an outside debloater that goes further (see below) |
 | 🔧 | **Drivers** | Finds your graphics card, processor and motherboard, installs the NVIDIA app or Intel Driver & Support Assistant with winget, and opens the right driver pages (after Windows Update) |
 | 🩺 | **PC Health** | Shows what crept in since your fresh install (startup apps, services, tasks, programs), turns it off with one click (always undoable), clears temp files and shader caches, and can check once a week by itself |
 | 🧭 | **Reset guide** | Walks you through reinstalling from an ISO, *Reset this PC* or a USB stick, with the right warnings. Afterwards *After reset* can remove the old Windows (`C:\Windows.old`) once everything is back, if you tick it |
@@ -48,7 +48,7 @@ NewGame+ turns it into two steps:
 ## Principles
 
 - **Preview first.** Every step shows exactly what it will do before it does it.
-- **Everything is reversible.** Each tweak stores the previous value; *Undo all* brings it back. A System Restore point is created before optimizing.
+- **Everything is reversible.** Each tweak stores the previous value; *Undo all* brings it back. A System Restore point is created before optimizing. The one exception is Talon, an optional outside tool: its preview says so, and only the restore point made right before it can take it back.
 - **Your files are safe.** NewGame+ never deletes your files and asks before overwriting anything.
 - **Honest optimization.** No "registry speed hacks". It never disables Windows Update, Defender, UAC, the page file or security mitigations. On modern PCs the speed-up comes from fewer background apps, not magic tweaks.
 - **Portable.** A single `.exe` that runs straight from your backup drive, no install needed.
@@ -89,6 +89,7 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 14 | App installs behind the one admin prompt, mouse and dark mode apply at once | ✅ Done (v0.16.0) |
 | 15 | Reinstall from an ISO without the Microsoft account (also offline); apps to install yourself listed in the app | ✅ Done (v0.17.0), fixed for Windows 11 24H2+ setup and VM tested (v0.18.1) |
 | 16 | Remove the old Windows (`C:\Windows.old`) after a restore, only if everything worked | ✅ Done (v0.18.0), VM tested |
+| 17 | Run Talon (an outside debloater) from Debloat & Optimize and After reset, after a restore point | 🧪 Built, not yet tested on Windows |
 
 The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design/).
 
@@ -122,6 +123,8 @@ ngplus restore --only folders --replace-existing   # keep both when a file diffe
 ngplus undo --all --preview            # settings NewGame+ changed, back to before
 ngplus optimize --preset recommended --preview   # Debloat & Optimize on its own
 ngplus optimize --undo-all             # optimizations back, removed apps reinstalled
+ngplus talon --preview                 # run Talon (download and unzip it first); see below
+ngplus restore --talon --preview       # Talon first, then everything else
 ngplus drivers                         # your hardware and the driver pages to open
 ngplus drivers --install --preview     # the NVIDIA app or Intel DSA, with winget
 ngplus health                          # what's new since the last snapshot (read-only)
@@ -143,6 +146,29 @@ ngplus update                          # download, check SHA-256, replace the ex
 ```
 
 The backup can't go on the Windows drive, because a reset wipes it.
+
+## Talon
+
+[Talon](https://raventechnologiesgroup.com/talon) by Raven Technologies Group is a debloater
+that goes further than NewGame+'s presets: more preinstalled apps, OneDrive and the new Outlook,
+Windows AI packages, a few services. NewGame+ can run it for you, unattended and without a
+second admin prompt, from **Debloat & Optimize** (the Talon card) or with **Debloat & optimize**
+in **After reset** ("Also run Talon").
+
+- **You download Talon yourself** from its page and unzip it (into Downloads, onto the Desktop or
+  into the backup folder, where NewGame+ finds it; or pick `Talon.exe`). NewGame+ never downloads
+  it: Talon isn't code-signed and has no published checksums. NewGame+ checks that the file says
+  it's Talon by Raven Technologies Group and shows its version. If Windows Security blocks it,
+  NewGame+ says so; it never adds exceptions to Windows Security.
+- **NewGame+ can't undo Talon.** A restore point is made right before it, and Talon doesn't run
+  without one. Talon is never part of *Undo all*.
+- **What runs** follows Talon's own presets from its folder: "Standard (No Visual Changes)", or
+  "Standard" if you tick Talon's look changes. NewGame+ always turns off Talon's Windows Update
+  step (it delays feature updates by a year and leaves out drivers), its wallpaper, browser and
+  program installs, and Group Policy. The Xbox app and Game Bar are kept unless you untick that;
+  Edge is only removed if you tick it.
+- In **After reset** Talon runs first, so your apps and settings from the backup come back after
+  it and have the last word.
 
 ## Building from source
 

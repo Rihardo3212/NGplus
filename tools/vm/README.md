@@ -56,6 +56,50 @@ The command line does the same:
 .\ngplus.exe optimize --undo-all
 ```
 
+## Test Talon
+
+Talon changes a lot and NewGame+ can't undo it, so test it only in the VM.
+
+1. In the VM, download Talon from <https://raventechnologiesgroup.com/talon>
+   and unzip all of it into `Downloads` (keep the `presets` folder next to
+   `Talon.exe`). If Windows Security quarantines it, NewGame+ must say that
+   Windows Security blocked it, and not change anything; don't add an
+   exclusion.
+2. Open **Debloat & Optimize**. The Talon card must show "Talon
+   <version> · ...\Talon.exe". Leave the options as they are (look
+   changes off, Xbox app and Game Bar kept, Edge kept).
+3. **Preview Talon**: the preview starts with "Outside tool: NewGame+ can't
+   undo it", lists the restore point, and says Windows Update settings are
+   left alone. **Run Talon now**: one admin prompt. The progress line and the
+   job log show Talon's own messages ("Talon: ..."). It can take 10 to 30
+   minutes.
+4. Check that:
+   - a restore point "NewGame+ before optimizing" is there
+     (`Get-ComputerRestorePoint`),
+   - OneDrive is gone, the Xbox app (`Get-AppxPackage *GamingApp*`) and
+     Game Bar (`Get-AppxPackage *XboxGamingOverlay*`) are still there, and
+     Edge is still there,
+   - nothing changed under
+     `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate` (Talon's
+     update step was off),
+   - the taskbar and right-click menu look as before (no look changes),
+   - `HKLM\Software\RavenTechnologiesGroup\Talon` has `Version` and
+     `DebloatRanUtc` (Talon finished), and `talon.log` next to `Talon.exe`
+     has no errors.
+5. Revert to **fresh**. With a backup on a second disk, run **After
+   reset** with "Also run Talon" ticked under Debloat & optimize: "Run
+   Talon" must be the first step, before Reinstall apps, under the same
+   one admin prompt.
+6. Revert to **fresh**.
+
+The command line does the same:
+
+```powershell
+.\ngplus.exe talon --preview
+.\ngplus.exe talon
+.\ngplus.exe restore --talon --preview
+```
+
 ## Test Prepare USB
 
 Hyper-V can't pass a USB stick to a VM, but Windows setup also reads
