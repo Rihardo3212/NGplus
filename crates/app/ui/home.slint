@@ -1,152 +1,569 @@
 import { Theme } from "theme.slint";
 import { Icon, IconPaths } from "icons.slint";
-import { Card, Eyebrow, LinkButton, MutedText, PrimaryButton } from "components.slint";
+import { BusyLine, Card, LinkButton, MutedText, PrimaryButton, SecondaryButton } from "components.slint";
 import { Screen } from "sidebar.slint";
-import { AppState, JobState } from "state.slint";
+import { AppState, HomeItem, InfoRow, JobState } from "state.slint";
+import { HealthState } from "health.slint";
 
-component StatusCard inherits Card {
-    in property <string> label;
-    in property <string> value;
-    in property <bool> warn;
+// Card heading with an optional note on the right.
+component CardHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> note;
+    spacing: 12px;
 
-    outline: root.warn ? Theme.warning-border : Theme.border;
-    border-radius: 12px;
+    Text {
+        text: root.title;
+        color: Theme.text-strong;
+        font-size: 15px;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+
+    Text {
+        horizontal-stretch: 1;
+        text: root.note;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-small;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// One of the three reset steps: 0 = still to come, 1 = next, 2 = done.
+component StepBox inherits Rectangle {
+    in property <int> number;
+    in property <string> title;
+    in property <string> note;
+    in property <int> status;
+
     horizontal-stretch: 1;
+    min-width: 0;
+    border-radius: 10px;
+    background: root.status == 1 ? Theme.surface-raised : Theme.sidebar;
+    border-width: root.status == 1 ? 2px : 1px;
+    border-color: root.status == 1 ? Theme.accent : Theme.border;
+    accessible-role: list-item;
+    accessible-label: root.title;
+    accessible-description: root.note;
 
     VerticalLayout {
-        padding-top: 16px;
-        padding-bottom: 16px;
-        padding-left: 18px;
-        padding-right: 18px;
-        spacing: 6px;
-        Text {
-            text: root.label;
-            color: Theme.text-muted;
-            font-size: Theme.font-size-tiny;
+        padding: 14px;
+        spacing: 4px;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: root.status == 2 ? Theme.accent : transparent;
+                    border-width: root.status == 2 ? 0 : 2px;
+                    border-color: root.status == 1 ? Theme.accent : Theme.border-control;
+
+                    if root.status == 2: Icon {
+                        icon: IconPaths.check;
+                        size: 12px;
+                        color: Theme.on-accent;
+                        thickness: 3px;
+                    }
+                    if root.status != 2: Text {
+                        text: root.number;
+                        color: root.status == 1 ? Theme.text-strong : Theme.text-muted;
+                        font-size: 10px;
+                        font-weight: 700;
+                    }
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.title;
+                color: root.status == 0 ? Theme.text-nav : Theme.text-strong;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
         }
 
         Text {
-            text: root.value;
-            color: root.warn ? Theme.warning : Theme.text;
-            font-size: 15px;
-            font-weight: 600;
+            text: root.note;
+            color: root.status == 1 ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-size-tiny;
             wrap: word-wrap;
         }
     }
 }
 
-component ActionCard inherits Rectangle {
-    in property <string> title;
-    in property <string> description;
-    in property <string> icon;
-    in property <bool> highlight;
+component ResetCard inherits Card {
+    callback navigate(Screen);
+
+    property <int> step: AppState.reset-step;
+
+    VerticalLayout {
+        padding: Theme.card-padding;
+        spacing: 18px;
+        alignment: start;
+
+        CardHeader {
+            title: @tr("Your reset");
+            note: root.step >= 4 ? @tr("All done") : @tr("Step {} of 3", root.step);
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            StepBox {
+                number: 1;
+                title: @tr("Back up");
+                note: AppState.step-notes[0];
+                status: root.step > 1 ? 2 : 1;
+            }
+
+            StepBox {
+                number: 2;
+                title: @tr("Reset Windows");
+                note: AppState.step-notes[1];
+                status: root.step > 2 ? 2 : root.step == 2 ? 1 : 0;
+            }
+
+            StepBox {
+                number: 3;
+                title: @tr("Restore");
+                note: AppState.step-notes[2];
+                status: root.step > 3 ? 2 : root.step == 3 ? 1 : 0;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+
+            if root.step <= 1: PrimaryButton {
+                text: @tr("Back up now");
+                clicked => { root.navigate(Screen.before-reset); }
+            }
+            if root.step == 2: PrimaryButton {
+                text: @tr("Get ready to reset");
+                clicked => { AppState.go-reset(); }
+            }
+            if root.step == 2: SecondaryButton {
+                text: @tr("Back up again");
+                clicked => { root.navigate(Screen.before-reset); }
+            }
+            if root.step == 3: PrimaryButton {
+                text: @tr("Restore now");
+                clicked => { root.navigate(Screen.after-reset); }
+            }
+            if root.step >= 3: SecondaryButton {
+                text: @tr("Debloat & Optimize");
+                clicked => { root.navigate(Screen.debloat); }
+            }
+            if root.step >= 4: SecondaryButton {
+                text: @tr("Back up again");
+                clicked => { root.navigate(Screen.before-reset); }
+            }
+        }
+    }
+}
+
+component Count inherits VerticalLayout {
+    in property <string> value;
+    in property <string> label;
+    // Equal columns, whatever the numbers' widths.
+    preferred-width: 1px;
+    horizontal-stretch: 1;
+    spacing: 2px;
+
+    Text {
+        text: root.value;
+        color: Theme.text-strong;
+        font-family: Theme.font-heading;
+        font-size: 22px;
+        font-weight: 700;
+    }
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-tiny;
+    }
+}
+
+// A thin bar with a line of text under it ("38 GB backup · 412 GB free on E:").
+component Meter inherits VerticalLayout {
+    in property <float> value;
+    in property <string> text;
+    spacing: 6px;
+
+    if root.value >= 0: Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.border;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.value, 0, 1);
+            border-radius: 3px;
+            background: Theme.text-muted;
+        }
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: Theme.font-size-tiny;
+        overflow: elide;
+    }
+}
+
+component BackupCard inherits Card {
+    VerticalLayout {
+        padding: Theme.card-padding;
+        spacing: 14px;
+
+        CardHeader {
+            title: @tr("Last backup");
+            note: AppState.backup-when;
+        }
+
+        if AppState.backup-path == "": MutedText {
+            text: @tr("Nothing backed up yet. Back up your apps, game saves, folders and settings before you reset.");
+            font-size: Theme.font-size-small;
+        }
+
+        if AppState.backup-path != "": GridLayout {
+            spacing-horizontal: 14px;
+            spacing-vertical: 10px;
+            Row {
+                Count {
+                    value: AppState.backup-apps;
+                    label: @tr("apps");
+                }
+
+                Count {
+                    value: AppState.backup-games;
+                    label: @tr("game saves");
+                }
+            }
+
+            Row {
+                Count {
+                    value: AppState.backup-folders;
+                    label: @tr("folders");
+                }
+
+                Count {
+                    value: AppState.backup-settings;
+                    label: @tr("settings");
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        if AppState.backup-path != "": Meter {
+            value: AppState.backup-drive-used;
+            text: AppState.backup-size;
+        }
+    }
+}
+
+// Compact outlined button for list rows.
+component RowButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
     callback clicked;
 
-    min-height: 180px;
-    horizontal-stretch: 1;
-    border-radius: Theme.radius-card-large;
-    border-width: root.highlight ? 0 : 1px;
-    border-color: touch.has-hover ? Theme.border-control : Theme.border;
-    background: root.highlight ? (touch.has-hover ? Theme.accent-hover : Theme.accent) : (touch.has-hover ? Theme.surface-hover : Theme.surface);
+    height: 32px;
+    min-width: txt.preferred-width + 28px;
+    border-radius: Theme.radius-control;
+    border-width: 1px;
+    border-color: Theme.border-control;
+    background: touch.has-hover ? Theme.surface-raised : transparent;
     accessible-role: button;
-    accessible-label: root.title;
-    accessible-description: root.description;
+    accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
+
+    txt := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-size-small;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
 
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+}
+
+component NewCard inherits Card {
+    callback navigate(Screen);
 
     VerticalLayout {
-        padding: 24px;
-        spacing: 12px;
-        alignment: start;
+        padding: Theme.card-padding;
+        spacing: 0;
 
         HorizontalLayout {
-            alignment: start;
+            padding-bottom: 8px;
+            spacing: 12px;
+            Text {
+                horizontal-stretch: 1;
+                text: @tr("New since your fresh install");
+                color: Theme.text-strong;
+                font-size: 15px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            if AppState.health-count > 0: LinkButton {
+                text: @tr("See all {}", AppState.health-count);
+                clicked => { root.navigate(Screen.health); }
+            }
+        }
+
+        for item in AppState.new-items: Rectangle {
             Rectangle {
-                width: 44px;
-                height: 44px;
-                border-radius: 12px;
-                background: root.highlight ? Theme.on-accent : Theme.surface-raised;
-                Icon {
-                    icon: root.icon;
-                    size: 22px;
-                    color: Theme.accent;
+                y: 0;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 14px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: item.label;
+                        color: Theme.text;
+                        font-weight: 500;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: item.detail;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-size-tiny;
+                        overflow: elide;
+                    }
+                }
+
+                if item.action != "": VerticalLayout {
+                    alignment: center;
+                    RowButton {
+                        text: item.action;
+                        label: item.action + " " + item.label;
+                        clicked => {
+                            HealthState.act(item.group, item.row);
+                            if !item.opens {
+                                root.navigate(Screen.health);
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        Text {
-            text: root.title;
-            color: root.highlight ? Theme.on-accent : Theme.text;
-            font-family: Theme.font-heading;
-            font-size: 21px;
-            font-weight: root.highlight ? 700 : 600;
+        if AppState.new-loading && AppState.new-items.length == 0: BusyLine {
+            text: @tr("Checking what's new on this PC…");
         }
 
-        Text {
-            text: root.description;
-            color: root.highlight ? Theme.on-accent-muted : Theme.text-muted;
-            wrap: word-wrap;
+        if !AppState.new-loading && AppState.new-items.length == 0: VerticalLayout {
+            spacing: 12px;
+            alignment: start;
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            MutedText {
+                text: !AppState.has-snapshot
+                    ? @tr("PC Health remembers how your fresh PC looks, then shows startup apps, services and programs that crept in since.")
+                    : AppState.health-count > 0
+                    ? @tr("Windows changed a few things back. See PC Health.")
+                    : @tr("Nothing new since your snapshot. Your PC still runs like the day you set it up.");
+                font-size: Theme.font-size-small;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                SecondaryButton {
+                    text: !AppState.has-snapshot ? @tr("Set up PC Health") : @tr("Open PC Health");
+                    clicked => { root.navigate(Screen.health); }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
         }
     }
 }
 
-// Slim banner shown when a newer release exists on GitHub (PLAN.md 5.10).
-component UpdateBanner inherits Rectangle {
-    border-radius: 12px;
-    background: Theme.accent-tint;
-    border-width: 1px;
-    border-color: Theme.accent-border;
+component PcCard inherits Card {
+    callback navigate(Screen);
 
-    HorizontalLayout {
-        padding: 10px;
-        padding-left: 16px;
+    VerticalLayout {
+        padding: Theme.card-padding;
         spacing: 12px;
-        VerticalLayout {
-            alignment: center;
-            Icon {
-                icon: IconPaths.download;
-                size: 18px;
-                color: Theme.accent;
-                thickness: 2px;
-            }
+
+        Text {
+            text: @tr("This PC");
+            color: Theme.text-strong;
+            font-size: 15px;
+            font-weight: 600;
         }
 
-        HorizontalLayout {
-            horizontal-stretch: 1;
-            spacing: 6px;
-            alignment: start;
+        for row in AppState.pc-rows: HorizontalLayout {
+            spacing: 10px;
             Text {
-                vertical-alignment: center;
-                text: AppState.update-busy ? AppState.update-status : @tr("{} is available", AppState.update-version);
-                color: Theme.text;
-                font-weight: 600;
-            }
-
-            Text {
-                vertical-alignment: center;
-                text: AppState.update-busy ? "" : AppState.update-status != "" ? "· " + AppState.update-status : @tr("· you have {}", AppState.version);
-                wrap: word-wrap;
+                text: row.label;
                 color: Theme.text-muted;
             }
-        }
 
-        LinkButton {
-            text: @tr("What's new");
-            enabled: !AppState.update-busy;
-            clicked => {
-                AppState.show-notes();
+            Text {
+                horizontal-stretch: 1;
+                text: row.value;
+                color: Theme.text;
+                horizontal-alignment: right;
+                overflow: elide;
             }
         }
 
-        PrimaryButton {
-            text: @tr("Update");
-            enabled: !AppState.update-busy && !JobState.running;
-            clicked => {
-                AppState.update-now();
+        if AppState.disk-text != "": Meter {
+            value: AppState.disk-used;
+            text: AppState.disk-text;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        if AppState.health-count > 0: Rectangle {
+            border-radius: 10px;
+            background: touch.has-hover ? Theme.border-control : Theme.surface-raised;
+            accessible-role: button;
+            accessible-label: @tr("{} things to check in PC Health", AppState.health-count);
+            accessible-action-default => { root.navigate(Screen.health); }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.navigate(Screen.health); }
+            }
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.warning;
+                    }
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    overflow: elide;
+                    text: AppState.health-count == 1 ? @tr("1 thing to check") : @tr("{} things to check", AppState.health-count);
+                    color: Theme.text;
+                    font-size: Theme.font-size-small;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: @tr("PC Health");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    min-width: 0;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+// Small notice in the header when a newer release is out (PLAN.md 5.10).
+component UpdatePill inherits HorizontalLayout {
+    spacing: 8px;
+    alignment: end;
+    vertical-stretch: 0;
+
+    if !AppState.update-busy: LinkButton {
+        text: @tr("What's new");
+        clicked => { AppState.show-notes(); }
+    }
+
+    Rectangle {
+        height: 44px;
+        border-radius: Theme.control-height / 2;
+        border-width: 1px;
+        border-color: Theme.border-control;
+        background: Theme.surface;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 4px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                }
+            }
+
+            Text {
+                text: AppState.update-busy ? AppState.update-status : AppState.update-status != "" ? AppState.update-status : @tr("{} is out", AppState.update-version);
+                color: Theme.text;
+                font-size: Theme.font-size-small;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                min-width: update-text.preferred-width + 28px;
+                height: 34px;
+                border-radius: 17px;
+                background: !update-touch.enabled ? Theme.surface-raised : update-touch.has-hover ? Theme.accent-hover : Theme.accent;
+                accessible-role: button;
+                accessible-label: @tr("Update");
+                accessible-enabled: update-touch.enabled;
+                accessible-action-default => {
+                    if update-touch.enabled {
+                        AppState.update-now();
+                    }
+                }
+                update-text := Text {
+                    text: @tr("Update");
+                    color: update-touch.enabled ? Theme.on-accent : Theme.text-muted;
+                    font-size: Theme.font-size-small;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                update-touch := TouchArea {
+                    enabled: !AppState.update-busy && !JobState.running;
+                    mouse-cursor: pointer;
+                    clicked => { AppState.update-now(); }
+                }
             }
         }
     }
@@ -155,89 +572,59 @@ component UpdateBanner inherits Rectangle {
 export component HomeScreen inherits VerticalLayout {
     callback navigate(Screen);
 
-    padding-top: 24px;
-    padding-bottom: 48px;
-    padding-left: 48px;
-    padding-right: 48px;
-    spacing: Theme.section-gap;
-    alignment: start;
+    padding-top: 36px;
+    padding-bottom: 40px;
+    padding-left: 40px;
+    padding-right: 40px;
+    spacing: Theme.card-gap;
 
-    if AppState.update-available: UpdateBanner { }
-
-    VerticalLayout {
-        padding-top: AppState.update-available ? 0 : 16px;
-        spacing: 8px;
-        Eyebrow {
-            text: @tr("CONTINUE");
-        }
+    HorizontalLayout {
+        vertical-stretch: 0;
+        padding-bottom: 4px;
+        spacing: 20px;
 
         Text {
+            horizontal-stretch: 1;
             text: @tr("Fresh Windows. Keep your progress.");
-            color: Theme.text;
+            color: Theme.text-strong;
             font-family: Theme.font-heading;
-            font-size: 40px;
+            font-size: 28px;
             font-weight: 700;
+            vertical-alignment: center;
             wrap: word-wrap;
         }
 
-        MutedText {
-            text: @tr("Back up before you reset, restore everything after, and keep your PC feeling new.");
-            font-size: 15px;
+        if AppState.update-available: VerticalLayout {
+            alignment: center;
+            UpdatePill { }
         }
     }
 
-    HorizontalLayout {
-        spacing: 12px;
-        StatusCard {
-            label: @tr("Last backup");
-            value: AppState.last-backup;
-        }
-
-        StatusCard {
-            label: @tr("Fresh install");
-            value: AppState.fresh-install;
-        }
-
-        StatusCard {
-            label: @tr("PC Health");
-            value: AppState.health;
-            warn: AppState.health-warn;
-        }
-    }
-
-    GridLayout {
+    top := HorizontalLayout {
+        vertical-stretch: 0;
         spacing: Theme.card-gap;
-        Row {
-            ActionCard {
-                title: @tr("Before reset");
-                description: @tr("Save your apps list, game saves, folders and settings to another drive.");
-                icon: IconPaths.download;
-                clicked => { root.navigate(Screen.before-reset); }
-            }
-
-            ActionCard {
-                title: @tr("After reset");
-                description: @tr("Reinstall apps, restore saves and settings, then debloat. One click.");
-                icon: IconPaths.upload;
-                highlight: true;
-                clicked => { root.navigate(Screen.after-reset); }
-            }
+        ResetCard {
+            width: (top.width - Theme.card-gap) * 0.63;
+            navigate(screen) => { root.navigate(screen); }
         }
 
-        Row {
-            ActionCard {
-                title: @tr("Debloat & Optimize");
-                description: @tr("Light, Recommended or Custom. Every change can be undone.");
-                icon: IconPaths.lightning;
-                clicked => { root.navigate(Screen.debloat); }
-            }
+        BackupCard {
+            horizontal-stretch: 1;
+        }
+    }
 
-            ActionCard {
-                title: @tr("PC Health");
-                description: @tr("See what crept in since your fresh start and clean it up.");
-                icon: IconPaths.pulse;
-                clicked => { root.navigate(Screen.health); }
-            }
+    bottom := HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: Theme.card-gap;
+        min-height: 320px;
+        NewCard {
+            width: (bottom.width - Theme.card-gap) * 0.63;
+            navigate(screen) => { root.navigate(screen); }
+        }
+
+        PcCard {
+            horizontal-stretch: 1;
+            navigate(screen) => { root.navigate(screen); }
         }
     }
 }

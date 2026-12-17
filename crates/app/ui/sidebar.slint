@@ -7,6 +7,8 @@ component NavItem inherits Rectangle {
     in property <string> label;
     in property <string> icon;
     in property <bool> active;
+    // A count shown on the right (PC Health findings); 0 hides it.
+    in property <int> badge;
     callback clicked;
 
     height: Theme.control-height;
@@ -26,7 +28,6 @@ component NavItem inherits Rectangle {
         padding-left: 12px;
         padding-right: 12px;
         spacing: 12px;
-        alignment: start;
 
         VerticalLayout {
             alignment: center;
@@ -37,10 +38,27 @@ component NavItem inherits Rectangle {
         }
 
         Text {
+            horizontal-stretch: 1;
             text: root.label;
             color: root.active ? Theme.text-strong : Theme.text-nav;
             font-weight: root.active ? 600 : 400;
             vertical-alignment: center;
+        }
+
+        if root.badge > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                min-width: max(20px, count.preferred-width + 14px);
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.warning;
+                count := Text {
+                    text: root.badge;
+                    color: #241700;
+                    font-size: Theme.font-size-tiny;
+                    font-weight: 700;
+                }
+            }
         }
     }
 }
@@ -49,6 +67,7 @@ export component Sidebar inherits Rectangle {
     in-out property <Screen> current;
     in property <string> version;
     in property <string> profile-name: "Default";
+    in property <int> health-count;
 
     width: Theme.sidebar-width;
     background: Theme.sidebar;
@@ -74,23 +93,16 @@ export component Sidebar inherits Rectangle {
             spacing: 10px;
             alignment: start;
 
-            Rectangle {
+            Image {
                 width: 34px;
                 height: 34px;
-                border-radius: 9px;
-                background: Theme.accent;
-                Text {
-                    text: "+";
-                    color: Theme.on-accent;
-                    font-family: Theme.font-heading;
-                    font-size: 22px;
-                    font-weight: 700;
-                }
+                source: @image-url("../../../assets/logo.svg");
+                accessible-role: none;
             }
 
             Text {
                 text: "NewGame+";
-                color: Theme.text;
+                color: Theme.text-strong;
                 font-family: Theme.font-heading;
                 font-size: 19px;
                 font-weight: 700;
@@ -131,6 +143,7 @@ export component Sidebar inherits Rectangle {
         NavItem {
             label: @tr("PC Health");
             icon: IconPaths.pulse;
+            badge: root.health-count;
             active: root.current == Screen.health;
             clicked => { root.current = Screen.health; }
         }

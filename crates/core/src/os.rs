@@ -82,21 +82,22 @@ pub fn focus_window(title: &str) -> bool {
 /// Bytes free for this user on the drive holding `path` (the folder itself
 /// may not exist yet: the nearest existing parent is asked).
 pub fn free_space(path: &Path) -> Option<u64> {
+    disk_space(path).map(|(free, _)| free)
+}
+
+/// (bytes free for this user, total bytes) of the drive holding `path`.
+/// The folder itself may not exist yet: the nearest existing parent is asked.
+pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
     let mut dir = path;
     while !dir.exists() {
         dir = dir.parent()?;
     }
     let dir = wide(&dir.to_string_lossy());
     let mut free: u64 = 0;
-    let ok = unsafe {
-        GetDiskFreeSpaceExW(
-            dir.as_ptr(),
-            &mut free,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    (ok != 0).then_some(free)
+    let mut total: u64 = 0;
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
+    (ok != 0).then_some((free, total))
 }
 
 #[cfg(test)]

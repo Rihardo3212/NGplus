@@ -194,3 +194,52 @@ fn driver_app_install_needs_a_confirm() {
     press(&ui, "Confirm install");
     assert_eq!(*calls.borrow(), ["XP8CLZL93F5Z4P", "confirm"]);
 }
+
+#[test]
+fn home_follows_the_reset_and_lists_findings() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let app = ui.global::<AppState>();
+    let resets = std::rc::Rc::new(std::cell::Cell::new(0));
+    let sink = resets.clone();
+    app.on_go_reset(move || sink.set(sink.get() + 1));
+    let acts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = acts.clone();
+    ui.global::<HealthState>()
+        .on_act(move |g, r| sink.borrow_mut().push((g, r)));
+    ui.show().unwrap();
+
+    // Step 1: nothing backed up yet.
+    press(&ui, "Back up now");
+    assert_eq!(ui.get_current_screen(), Screen::BeforeReset);
+    press(&ui, "Home");
+
+    // Step 2: backed up, Windows not reset yet.
+    app.set_reset_step(2);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    press(&ui, "Get ready to reset");
+    assert_eq!(resets.get(), 1);
+
+    // Step 3: reset since the backup.
+    app.set_reset_step(3);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    press(&ui, "Restore now");
+    assert_eq!(ui.get_current_screen(), Screen::AfterReset);
+    press(&ui, "Home");
+
+    // A PC Health finding: its button acts on that row and opens PC Health.
+    app.set_has_snapshot(true);
+    app.set_health_count(1);
+    app.set_new_items(slint::ModelRc::new(slint::VecModel::from(vec![HomeItem {
+        label: "Example Launcher".into(),
+        detail: "HKCU Run".into(),
+        action: "Disable".into(),
+        group: 0,
+        row: 2,
+        opens: false,
+    }])));
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    press(&ui, "Disable Example Launcher");
+    assert_eq!(*acts.borrow(), [(0, 2)]);
+    assert_eq!(ui.get_current_screen(), Screen::Health);
+}

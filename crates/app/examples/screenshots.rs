@@ -114,6 +114,68 @@ fn fill_demo(ui: &AppWindow) {
 
     let app = ui.global::<AppState>();
     app.set_last_backup(r"E:\NewGamePlus · 2 days ago".into());
+    app.set_reset_step(2);
+    app.set_step_notes(s(&["Done 2 days ago", "Next", "After the reset"]));
+    app.set_backup_path(r"E:\NewGamePlus".into());
+    app.set_backup_when("2 days ago".into());
+    app.set_backup_apps("34".into());
+    app.set_backup_games("12".into());
+    app.set_backup_folders("3".into());
+    app.set_backup_settings("4".into());
+    app.set_backup_size("21.6 GB backup · 812 GB free on E:".into());
+    app.set_backup_drive_used(0.56);
+    app.set_has_snapshot(true);
+    app.set_health_count(6);
+    let finding = |label: &str, detail: &str, action: &str, group, row| HomeItem {
+        label: label.into(),
+        detail: detail.into(),
+        action: action.into(),
+        group,
+        row,
+        opens: false,
+    };
+    app.set_new_items(m(vec![
+        finding(
+            "Example Launcher",
+            "HKCU Run · starts with Windows",
+            "Disable",
+            0,
+            0,
+        ),
+        finding(
+            "Example Updater Service",
+            "Automatic · running",
+            "Set to Manual",
+            1,
+            0,
+        ),
+        finding(
+            "ExampleUpdateTask",
+            "Scheduled task · \\ExampleUpdateTask",
+            "Disable",
+            2,
+            0,
+        ),
+        finding(
+            "Example Chat",
+            "Example Corp · 2.4.1",
+            "Open uninstaller",
+            3,
+            0,
+        ),
+    ]));
+    let info = |label: &str, value: &str| InfoRow {
+        label: label.into(),
+        value: value.into(),
+    };
+    app.set_pc_rows(m(vec![
+        info("Windows", "11 Pro 25H2"),
+        info("Graphics", "NVIDIA GeForce RTX 4070"),
+        info("Processor", "AMD Ryzen 7 7800X3D 8-Core Processor"),
+        info("Profile", "Gaming"),
+    ]));
+    app.set_disk_text("C: 612 GB free of 931 GB".into());
+    app.set_disk_used(0.34);
 
     let before = ui.global::<BeforeState>();
     before.set_drive_names(s(&["E: · Games · 812 GB free of 1.8 TB"]));

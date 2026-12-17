@@ -15,11 +15,22 @@ mod util;
 
 use std::process::ExitCode;
 
-use ngplus_core::backup_dir::{BackupDir, ago};
-use ngplus_core::settings::Settings;
-use slint::ComponentHandle;
+use std::cell::RefCell;
 
-use crate::{AppState, AppWindow, Screen};
+use ngplus_core::backup_dir::{BackupDir, Manifest, ResetStep, ago, find_backups, reset_step};
+use ngplus_core::paths::format_bytes;
+use ngplus_core::settings::Settings;
+use slint::{ComponentHandle, SharedString};
+
+use crate::{AppState, AppWindow, InfoRow, Screen};
+
+thread_local! {
+    /// The newest backup found on the drives, when the settings don't name
+    /// one (after a reset, run from a fresh download). `None`: not looked yet.
+    static FOUND: RefCell<Option<Option<BackupDir>>> = const { RefCell::new(None) };
+    /// The backup Home shows, for "Get ready to reset".
+    static HOME_BACKUP: RefCell<Option<BackupDir>> = const { RefCell::new(None) };
+}
 
 pub fn run(open: Option<&str>) -> anyhow::Result<ExitCode> {
     // One copy at a time: two copies running jobs could clash. `--open`
@@ -40,6 +51,13 @@ pub fn run(open: Option<&str>) -> anyhow::Result<ExitCode> {
     app.set_version(format!("v{}", ngplus_core::VERSION).into());
     app.on_open_url(|url| open_url(&url));
     app.on_open_path(|path| open_url(&path));
+    let weak = ui.as_weak();
+    app.on_go_reset(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if let Some(backup) = HOME_BACKUP.with_borrow(Clone::clone) {
+            before::open_ready(&ui, backup);
+        }
+    });
 
     jobrun::init(&ui);
     before::init(&ui);
@@ -50,6 +68,10 @@ pub fn run(open: Option<&str>) -> anyhow::Result<ExitCode> {
     health::init(&ui);
     settings::init(&ui);
     refresh_home(&ui);
+    // Home's cards that need a look at the PC; each runs on a worker thread.
+    find_backup(&ui);
+    health::scan_for_home(&ui);
+    drivers::on_enter(&ui);
 
     let weak = ui.as_weak();
     ui.on_screen_changed(move |screen| {
@@ -143,17 +165,19 @@ fn work_area() -> Option<(i32, i32, i32, i32)> {
     None
 }
 
-/// Fills the Home status cards from settings and the last backup.
+/// Fills Home from the settings, the last backup and this PC.
 pub fn refresh_home(ui: &AppWindow) {
     let settings = Settings::load();
     let app = ui.global::<AppState>();
-    app.set_profile_name(settings.load_profile().name.into());
+    let profile = settings.load_profile().name;
+    app.set_profile_name(profile.as_str().into());
     let last = settings
         .last_backup
         .as_deref()
         .map(BackupDir::new)
+        .or_else(|| FOUND.with_borrow(|f| f.clone().flatten()))
         .and_then(|dir| dir.read_manifest().ok().map(|m| (dir, m)));
-    let text = match last {
+    let text = match &last {
         Some((dir, manifest)) => match manifest.updated_at() {
             Some(when) => format!("{} · {}", dir.root().display(), ago(when)),
             None => dir.root().display().to_string(),
@@ -161,7 +185,152 @@ pub fn refresh_home(ui: &AppWindow) {
         None => "No backup yet".to_string(),
     };
     app.set_last_backup(text.into());
+    fill_backup(&app, last.as_ref());
+
+    let backed_up = last.as_ref().and_then(|(_, m)| m.updated_at());
+    let restored = settings
+        .last_restore
+        .as_deref()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+    let step = reset_step(backed_up, ngplus_core::system::account_created(), restored);
+    let notes = [
+        match backed_up {
+            Some(when) => format!("Done {}", ago(when)),
+            None if last.is_some() => "Done".to_string(),
+            None => "Start here".to_string(),
+        },
+        match step {
+            ResetStep::BackUp => "After the backup".to_string(),
+            ResetStep::Reset => "Next".to_string(),
+            ResetStep::Restore | ResetStep::Done => "Done".to_string(),
+        },
+        match step {
+            ResetStep::Done => restored
+                .map(|when| format!("Done {}", ago(when)))
+                .unwrap_or_else(|| "Done".to_string()),
+            ResetStep::Restore => "Next".to_string(),
+            _ => "After the reset".to_string(),
+        },
+    ];
+    app.set_reset_step(match step {
+        ResetStep::BackUp => 1,
+        ResetStep::Reset => 2,
+        ResetStep::Restore => 3,
+        ResetStep::Done => 4,
+    });
+    app.set_step_notes(util::strings(notes.to_vec()));
+    HOME_BACKUP.with_borrow_mut(|b| *b = last.map(|(dir, _)| dir));
+    fill_pc(ui);
     health::fill_home(ui);
+}
+
+/// Home's Last backup card.
+fn fill_backup(app: &AppState, last: Option<&(BackupDir, Manifest)>) {
+    let Some((dir, m)) = last else {
+        app.set_backup_path(SharedString::new());
+        app.set_backup_when(SharedString::new());
+        return;
+    };
+    let count = |n: Option<usize>| n.map_or("–".to_string(), |n| n.to_string()).into();
+    app.set_backup_path(dir.root().display().to_string().into());
+    app.set_backup_when(m.updated_at().map(ago).unwrap_or_default().into());
+    app.set_backup_apps(count(m.apps));
+    app.set_backup_games(count(m.games));
+    app.set_backup_folders(count(Some(m.folders.len())));
+    app.set_backup_settings(count(m.settings));
+    let drive = ngplus_core::paths::drive_of(dir.root()).unwrap_or_default();
+    let space = ngplus_core::os::disk_space(dir.root());
+    let mut parts = Vec::new();
+    if m.total_bytes() > 0 {
+        parts.push(format!("{} backup", format_bytes(m.total_bytes())));
+    }
+    if let Some((free, _)) = space {
+        parts.push(format!("{} free on {drive}", format_bytes(free)));
+    }
+    if parts.is_empty() {
+        parts.push(dir.root().display().to_string());
+    }
+    app.set_backup_size(parts.join(" · ").into());
+    app.set_backup_drive_used(used(space));
+}
+
+/// How full a drive is (0..1), or -1 when unknown.
+fn used(space: Option<(u64, u64)>) -> f32 {
+    match space {
+        Some((free, total)) if total > 0 => 1.0 - free as f32 / total as f32,
+        _ => -1.0,
+    }
+}
+
+/// Home's This PC card: Windows, the hardware once it's detected, the
+/// profile and the Windows drive.
+pub fn fill_pc(ui: &AppWindow) {
+    let app = ui.global::<AppState>();
+    let row = |label: &str, value: String| InfoRow {
+        label: label.into(),
+        value: value.into(),
+    };
+    let mut rows = Vec::new();
+    let windows = ngplus_core::system::windows_version();
+    let name = windows.name.trim_start_matches("Windows ").trim();
+    if !name.is_empty() {
+        rows.push(row(
+            "Windows",
+            format!("{name} {}", windows.display_version)
+                .trim()
+                .to_string(),
+        ));
+    }
+    if let Some(hw) = drivers::hardware() {
+        if let Some(gpu) = hw.gpus.first() {
+            rows.push(row("Graphics", gpu.name.clone()));
+        }
+        if !hw.cpu.is_empty() {
+            rows.push(row("Processor", tidy_cpu(&hw.cpu)));
+        }
+    }
+    rows.push(row("Profile", app.get_profile_name().to_string()));
+    app.set_pc_rows(util::model(rows));
+
+    let drive = ngplus_core::paths::windows_drive();
+    let space = ngplus_core::os::disk_space(std::path::Path::new(&format!("{drive}\\")));
+    app.set_disk_text(match space {
+        Some((free, total)) => format!(
+            "{drive} {} free of {}",
+            format_bytes(free),
+            format_bytes(total)
+        )
+        .into(),
+        None => SharedString::new(),
+    });
+    app.set_disk_used(used(space));
+}
+
+/// "AMD Ryzen 7 7800X3D 8-Core Processor" without the (R) and (TM) marks
+/// and doubled spaces Windows reports.
+fn tidy_cpu(name: &str) -> String {
+    name.replace("(R)", "")
+        .replace("(TM)", "")
+        .replace("(tm)", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Looks for a backup on the drives when the settings don't name one, then
+/// fills Home again. Runs once, on a worker thread.
+fn find_backup(ui: &AppWindow) {
+    if Settings::load().last_backup.is_some() || FOUND.with_borrow(Option::is_some) {
+        return;
+    }
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let newest = find_backups().into_iter().next().map(|f| f.dir);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            FOUND.with_borrow_mut(|f| *f = Some(newest));
+            refresh_home(&ui);
+        });
+    });
 }
 
 /// Opens a web link or a folder with the default program.

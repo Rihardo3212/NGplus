@@ -21,7 +21,7 @@ back up before you reset, restore everything after, then debloat and keep your P
 > Windows Sandbox before trusting them with a real reset. See the [roadmap](#roadmap) for what works so far.
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="820" alt="NewGame+ home screen: Before reset, After reset, Debloat & Optimize and PC Health">
+  <img src="docs/screenshots/home.png" width="820" alt="NewGame+ Home: your reset step by step, the last backup, what is new since the fresh install and this PC">
 </p>
 
 ## What it does
@@ -59,7 +59,7 @@ NewGame+ turns it into two steps:
 
 Get the latest pre-release from the [Releases](https://github.com/Rihardo3212/newgame-plus/releases) page.
 It is a single portable `ngplus.exe`: put it on your backup drive and run it from there.
-From v0.8.0 on it updates itself: when a newer version is out, a banner on Home offers it, and the
+From v0.8.0 on it updates itself: when a newer version is out, Home offers it at the top, and the
 download is checked against its SHA-256 checksum before the exe is replaced.
 
 > [!NOTE]

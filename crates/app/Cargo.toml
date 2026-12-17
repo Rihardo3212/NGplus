@@ -39,4 +39,6 @@ workspace = true
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+# make_icon draws assets/logo.svg; the same resvg Slint uses for SVG images.
+resvg = { version = "0.49", default-features = false }
 i-slint-backend-testing = "1.19"

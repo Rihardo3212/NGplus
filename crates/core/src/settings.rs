@@ -29,6 +29,8 @@ pub struct Settings {
     pub profile_builtin: Option<String>,
     /// Last backup folder used.
     pub last_backup: Option<String>,
+    /// RFC 3339 time a restore (After reset) last finished, for Home.
+    pub last_restore: Option<String>,
     /// Folders added with "Add folder", backed up on top of the profile's.
     pub extra_folders: Vec<crate::profile::FolderSpec>,
     /// What the user unticked in Before reset, so it stays unticked.
@@ -80,6 +82,7 @@ impl Default for Settings {
             profile_path: None,
             profile_builtin: None,
             last_backup: None,
+            last_restore: None,
             extra_folders: Vec::new(),
             left_out: LeftOut::default(),
             talon: TalonSettings::default(),

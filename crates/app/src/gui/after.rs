@@ -777,6 +777,15 @@ fn run(ui: &AppWindow) {
             cancelled = outcome.cancelled,
             "restore finished"
         );
+        // For Home's "Your reset": a restore that ran to the end (some apps
+        // may still need a retry) finishes the reset.
+        if !outcome.cancelled {
+            let mut settings = Settings::load();
+            settings.last_restore = Some(chrono::Local::now().to_rfc3339());
+            if let Err(e) = settings.save() {
+                tracing::warn!(%e, "could not save when the restore finished");
+            }
+        }
         let retry: Vec<String> = outcome
             .results
             .iter()

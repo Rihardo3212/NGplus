@@ -24,6 +24,27 @@ Versions below 1.0 are pre-releases for testing.
   taskbar pins. In After reset Talon runs first, so the apps and settings from the backup come
   back after it.
 
+### Changed
+- **A new look: Mono.** Graphite and white instead of green, on every screen, with amber kept
+  for warnings.
+- **A new logo and app icon**: a loop arrow around a plus, for starting again without losing
+  your progress. The exe icon is now drawn from `assets/logo.svg` (`make_icon` example), so the
+  two always match.
+- **Home shows where you are and what's on your PC** instead of four big buttons:
+  - **Your reset**: back up → reset Windows → restore, with the next step's button. Home knows
+    Windows was reset when your Windows account is newer than the backup, and that you're done
+    once a restore has finished since. "Get ready to reset" opens Ready to reset for the
+    backup you already have.
+  - **Last backup**: apps, game saves, folders and settings in it, its size and the free space
+    on its drive. After a reset it looks for the backup on your drives.
+  - **New since your fresh install**: the first few things PC Health found, each with its
+    button (the preview still comes first), checked in the background when you have a
+    snapshot.
+  - **This PC**: Windows, graphics card, processor, profile and free space on the Windows
+    drive.
+  - The update notice sits next to the title.
+- The sidebar shows how many things PC Health found.
+
 ## [0.18.1] - 2026-12-15
 
 ### Fixed

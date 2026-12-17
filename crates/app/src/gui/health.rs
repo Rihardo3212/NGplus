@@ -12,11 +12,13 @@ use ngplus_core::health::{
 use ngplus_core::job::{JobLog, Step};
 use ngplus_core::paths::format_bytes;
 use ngplus_core::schedule;
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, Model, SharedString};
 
 use super::jobrun;
 use super::util::{model, section};
-use crate::{AppState, AppWindow, CleanRow, HealthGroup, HealthRow, HealthState, HistoryRow};
+use crate::{
+    AppState, AppWindow, CleanRow, HealthGroup, HealthRow, HealthState, HistoryRow, HomeItem,
+};
 
 /// What a row's button does.
 #[derive(Clone)]
@@ -39,6 +41,8 @@ thread_local! {
     static STATE: RefCell<Health> = RefCell::new(Health::default());
     /// Issues found by the last scan, for the Home card.
     static LAST_ISSUES: Cell<Option<(usize, bool)>> = const { Cell::new(None) };
+    /// The first few findings with a button, for Home.
+    static HOME_ITEMS: RefCell<Vec<HomeItem>> = const { RefCell::new(Vec::new()) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Health) -> R) -> R {
@@ -276,6 +280,7 @@ fn scan(ui: &AppWindow) {
     let state = ui.global::<HealthState>();
     state.set_loading(true);
     state.set_error(SharedString::new());
+    ui.global::<AppState>().set_new_loading(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let report = health::report().map_err(|e| e.to_string());
@@ -467,6 +472,7 @@ fn render(ui: &AppWindow) {
     let state = ui.global::<HealthState>();
     let report = with(|s| s.report.clone());
     let Some(r) = report else {
+        HOME_ITEMS.with_borrow_mut(Vec::clear);
         state.set_groups(model(Vec::new()));
         state.set_nothing_new(false);
         render_cleanup(ui);
@@ -500,7 +506,9 @@ fn render(ui: &AppWindow) {
     state.set_title(title.into());
     state.set_subtitle(subtitle.into());
 
-    let (cards, actions): (Vec<_>, Vec<_>) = groups(&r).into_iter().unzip();
+    let built = groups(&r);
+    HOME_ITEMS.with_borrow_mut(|items| *items = home_items(&built));
+    let (cards, actions): (Vec<_>, Vec<_>) = built.into_iter().unzip();
     state.set_nothing_new(r.has_baseline() && issues == 0);
     state.set_groups(model(cards));
     with(|s| s.actions = actions);
@@ -647,8 +655,47 @@ fn run(ui: &AppWindow) {
     });
 }
 
-/// The Home cards: (fresh install, PC Health, warn).
-pub fn home_status() -> (String, String, bool) {
+/// Up to four findings that have a button, in the order PC Health lists
+/// them, for Home.
+fn home_items(groups: &[(HealthGroup, Vec<RowAction>)]) -> Vec<HomeItem> {
+    groups
+        .iter()
+        .enumerate()
+        .flat_map(|(g, (card, actions))| {
+            actions.iter().enumerate().filter_map(move |(r, action)| {
+                let row = card.rows.row_data(r)?;
+                if row.action.is_empty() || matches!(action, RowAction::None) {
+                    return None;
+                }
+                Some(HomeItem {
+                    label: row.label,
+                    detail: row.detail,
+                    action: row.action,
+                    group: i32::try_from(g).ok()?,
+                    row: i32::try_from(r).ok()?,
+                    opens: matches!(action, RowAction::Open(_)),
+                })
+            })
+        })
+        .take(4)
+        .collect()
+}
+
+/// Looks at this PC in the background when there's a snapshot to compare
+/// with, so Home can list what's new.
+pub fn scan_for_home(ui: &AppWindow) {
+    let has_snapshot = health::snapshots_dir()
+        .ok()
+        .as_deref()
+        .and_then(health::oldest)
+        .is_some();
+    if has_snapshot {
+        scan(ui);
+    }
+}
+
+/// The Home cards: (fresh install, PC Health, warn, there's a snapshot).
+fn home_status() -> (String, String, bool, bool) {
     let dir = health::snapshots_dir().ok();
     let first = dir.as_deref().and_then(health::oldest);
     let fresh = match first.as_ref().and_then(|s| s.taken_at()) {
@@ -669,14 +716,19 @@ pub fn home_status() -> (String, String, bool) {
             true,
         ),
     };
-    (fresh, text, warn)
+    (fresh, text, warn, first.is_some())
 }
 
-/// Fills the Home cards.
+/// Fills the Home cards and the sidebar badge.
 pub fn fill_home(ui: &AppWindow) {
-    let (fresh, text, warn) = home_status();
+    let (fresh, text, warn, has_snapshot) = home_status();
     let app = ui.global::<AppState>();
+    app.set_has_snapshot(has_snapshot);
     app.set_fresh_install(fresh.into());
     app.set_health(text.into());
     app.set_health_warn(warn);
+    let count = LAST_ISSUES.get().map_or(0, |(n, _)| n);
+    app.set_health_count(i32::try_from(count).unwrap_or(i32::MAX));
+    app.set_new_items(model(HOME_ITEMS.with_borrow(Clone::clone)));
+    app.set_new_loading(with(|s| s.scanning));
 }
