@@ -227,15 +227,10 @@ component BackupCard inherits Card {
 
         CardHeader {
             title: @tr("Last backup");
-            note: AppState.backup-when;
+            note: AppState.backup-path == "" ? @tr("None yet") : AppState.backup-when;
         }
 
-        if AppState.backup-path == "": MutedText {
-            text: @tr("Nothing backed up yet. Back up your apps, game saves, folders and settings before you reset.");
-            font-size: Theme.font-size-small;
-        }
-
-        if AppState.backup-path != "": GridLayout {
+        GridLayout {
             spacing-horizontal: 14px;
             spacing-vertical: 10px;
             Row {
@@ -265,6 +260,11 @@ component BackupCard inherits Card {
 
         Rectangle {
             vertical-stretch: 1;
+        }
+
+        if AppState.backup-path == "": MutedText {
+            text: @tr("Back up to another drive before you reset.");
+            font-size: Theme.font-size-tiny;
         }
 
         if AppState.backup-path != "": Meter {
@@ -382,6 +382,40 @@ component NewCard inherits Card {
             text: @tr("Checking what's new on this PC…");
         }
 
+        // Before the first snapshot: what PC Health will look at.
+        if !AppState.new-loading && !AppState.has-snapshot: VerticalLayout {
+            for watched in [
+                { title: @tr("Startup apps"), detail: @tr("Programs that start with Windows") },
+                { title: @tr("Background services"), detail: @tr("Services that start on their own") },
+                { title: @tr("Scheduled tasks"), detail: @tr("Tasks that run in the background, outside Windows' own") },
+                { title: @tr("Programs"), detail: @tr("Everything installed after the snapshot") },
+            ]: Rectangle {
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                VerticalLayout {
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 2px;
+                    Text {
+                        text: watched.title;
+                        color: Theme.text-nav;
+                        font-weight: 500;
+                    }
+
+                    Text {
+                        text: watched.detail;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-size-tiny;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
         if !AppState.new-loading && AppState.new-items.length == 0: VerticalLayout {
             spacing: 12px;
             alignment: start;
@@ -392,7 +426,7 @@ component NewCard inherits Card {
 
             MutedText {
                 text: !AppState.has-snapshot
-                    ? @tr("PC Health remembers how your fresh PC looks, then shows startup apps, services and programs that crept in since.")
+                    ? @tr("PC Health takes a snapshot of your fresh PC, then lists anything new that crept in since.")
                     : AppState.health-count > 0
                     ? @tr("Windows changed a few things back. See PC Health.")
                     : @tr("Nothing new since your snapshot. Your PC still runs like the day you set it up.");

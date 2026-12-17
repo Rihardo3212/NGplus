@@ -127,10 +127,10 @@ export global AppState {
     // Home's Last backup card; empty `backup-path` = no backup found.
     in-out property <string> backup-path;
     in-out property <string> backup-when;
-    in-out property <string> backup-apps;
-    in-out property <string> backup-games;
-    in-out property <string> backup-folders;
-    in-out property <string> backup-settings;
+    in-out property <string> backup-apps: "–";
+    in-out property <string> backup-games: "–";
+    in-out property <string> backup-folders: "–";
+    in-out property <string> backup-settings: "–";
     in-out property <string> backup-size;
     // How full the backup drive is (0..1); below 0 when unknown.
     in-out property <float> backup-drive-used: -1;

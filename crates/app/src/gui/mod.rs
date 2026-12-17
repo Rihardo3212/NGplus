@@ -226,12 +226,20 @@ pub fn refresh_home(ui: &AppWindow) {
 
 /// Home's Last backup card.
 fn fill_backup(app: &AppState, last: Option<&(BackupDir, Manifest)>) {
+    let count = |n: Option<usize>| n.map_or("–".to_string(), |n| n.to_string()).into();
     let Some((dir, m)) = last else {
         app.set_backup_path(SharedString::new());
         app.set_backup_when(SharedString::new());
+        for set in [
+            AppState::set_backup_apps,
+            AppState::set_backup_games,
+            AppState::set_backup_folders,
+            AppState::set_backup_settings,
+        ] {
+            set(app, count(None));
+        }
         return;
     };
-    let count = |n: Option<usize>| n.map_or("–".to_string(), |n| n.to_string()).into();
     app.set_backup_path(dir.root().display().to_string().into());
     app.set_backup_when(m.updated_at().map(ago).unwrap_or_default().into());
     app.set_backup_apps(count(m.apps));
