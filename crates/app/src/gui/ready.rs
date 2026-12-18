@@ -562,7 +562,7 @@ fn mount_or_start(ui: &AppWindow) {
                 Some(m) => m,
                 None => reset_guide::mount_iso(&iso)?,
             };
-            tracing::info!(iso = %iso.display(), drive = mounted.drive, version = mounted.version, "ISO mounted");
+            tracing::info!(iso = %iso.display(), drive = mounted.drive, setup = mounted.version, build = ?mounted.build, "ISO mounted");
             if mounted.build.is_some_and(|b| b < 22000) {
                 return Ok((mounted, false));
             }
