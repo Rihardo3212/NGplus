@@ -16,6 +16,23 @@ Versions below 1.0 are pre-releases for testing.
   The card shows that build, and the "older Windows, download Windows 11"
   check uses it too. If the image can't be read, setup.exe's version is
   used as before.
+- In a 1024 px wide window (found in a Hyper-V VM test on 2026-12-15) some
+  pages ran past the right edge of the window instead of wrapping:
+  - **Before reset**: "Saved to E:\NewGamePlus · updates the backup from
+    2 days ago" stayed on one line next to the drive list. Below 1200 px it
+    now goes on its own line under the drive list, so the drive's name
+    isn't cut short either.
+  - **Ready to reset**: the three ways to reinstall need 3 × 240 px side
+    by side. Below 1080 px *From an ISO* stays on the left and *Reset this
+    PC* and *USB stick* stack on the right.
+  - **Settings and about**: below 1200 px the second column (About,
+    Built with) goes under the first.
+  - **After reset**: a long backup folder picked with Browse now wraps.
+
+  Wider windows look the same as before (checked pixel by pixel at
+  1200 × 820 and 1240 × 860). A new test renders every screen and stage at
+  widths from 1024 px up and fails if one is wider than the window, and
+  the screenshots example takes a window size (`1024x768`).
 
 ## [0.18.1] - 2026-12-15
 

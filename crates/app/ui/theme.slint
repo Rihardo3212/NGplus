@@ -44,4 +44,9 @@ export global Theme {
     out property <length> section-gap: 28px;
     out property <length> card-gap: 16px;
     out property <length> card-padding: 20px;
+
+    // The window's width, kept up to date by AppWindow. Screens with cards
+    // side by side stack them when it's small (down to 1024 px); reading
+    // their own width for that would be a binding loop.
+    in-out property <length> window-width: 1240px;
 }

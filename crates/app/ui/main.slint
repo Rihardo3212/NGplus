@@ -17,12 +17,24 @@ export { Screen, AppState, JobState, BeforeState, AfterState, ReadyState, Debloa
 
 export component AppWindow inherits Window {
     in-out property <Screen> current-screen: Screen.home;
+    // The narrowest the shown screen can get, and the width it has. Tests
+    // check that the first fits in the second at 1024×768, the smallest
+    // screen NewGame+ supports.
+    out property <length> page-min-width: page.min-width;
+    out property <length> page-width: page.width;
 
     // Fired whenever the visible screen changes.
     callback screen-changed(Screen);
 
     changed current-screen => {
         root.screen-changed(self.current-screen);
+    }
+
+    init => {
+        Theme.window-width = self.width;
+    }
+    changed width => {
+        Theme.window-width = self.width;
     }
 
     title: "NewGame+";
@@ -48,7 +60,7 @@ export component AppWindow inherits Window {
             // No explicit min-height here: the ScrollView scrolls as far as
             // this layout's own minimum height, and the layout already fills
             // the view when the screen is short (so footers sit at the bottom).
-            VerticalLayout {
+            page := VerticalLayout {
                 width: parent.visible-width;
 
                 if root.current-screen == Screen.home: HomeScreen {
