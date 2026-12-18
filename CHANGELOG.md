@@ -7,6 +7,44 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+### Added
+- **Talon** ([raventechnologiesgroup.com/talon](https://raventechnologiesgroup.com/talon)), an
+  outside debloater that goes further than NewGame+'s presets, can now be run from NewGame+:
+  the Talon card on **Debloat & Optimize**, "Also run Talon" with **Debloat & optimize** in
+  **After reset**, `ngplus talon` and `ngplus restore --talon`. You download and unzip Talon
+  yourself; NewGame+ finds it (Downloads, Desktop, the backup folder) or you pick `Talon.exe`,
+  and it checks the file says it's Talon. It runs unattended in the admin helper (no second
+  admin prompt), after a restore point it can't run without, and its log shows in the job.
+  NewGame+ can't undo Talon, and the preview says so first.
+- What Talon does follows its own presets, from its folder: "Standard (No Visual Changes)", or
+  "Standard" with Talon's look changes ticked. Talon's Windows Update step (feature updates
+  delayed a year, drivers left out), wallpaper, browser and program installs and Group Policy
+  are always off. The Xbox app and Game Bar are kept unless you untick that, and Edge is only
+  removed if you tick it. The preview lists everything, including that Talon clears the
+  taskbar pins. In After reset Talon runs first, so the apps and settings from the backup come
+  back after it.
+
+### Changed
+- **A new look: Mono.** Graphite and white instead of green, on every screen, with amber kept
+  for warnings.
+- **A new logo and app icon**: a loop arrow around a plus, for starting again without losing
+  your progress. The exe icon is now drawn from `assets/logo.svg` (`make_icon` example), so the
+  two always match.
+- **Home shows where you are and what's on your PC** instead of four big buttons:
+  - **Your reset**: back up → reset Windows → restore, with the next step's button. Home knows
+    Windows was reset when your Windows account is newer than the backup, and that you're done
+    once a restore has finished since. "Get ready to reset" opens Ready to reset for the
+    backup you already have.
+  - **Last backup**: apps, game saves, folders and settings in it, its size and the free space
+    on its drive. After a reset it looks for the backup on your drives.
+  - **New since your fresh install**: the first few things PC Health found, each with its
+    button (the preview still comes first), checked in the background when you have a
+    snapshot.
+  - **This PC**: Windows, graphics card, processor, profile and free space on the Windows
+    drive.
+  - The update notice sits next to the title.
+- The sidebar shows how many things PC Health found.
+
 ### Fixed
 - The **From an ISO** card showed the build of setup.exe, not of Windows:
   `Windows11_Client_x64_en-gb_26300_9457.iso` showed "build 26100",

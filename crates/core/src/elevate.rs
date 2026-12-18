@@ -64,6 +64,13 @@ pub enum Action {
         #[serde(default)]
         source: String,
     },
+    /// Runs Talon unattended (see [`crate::talon::run`]). The helper checks
+    /// the file again and builds Talon's command line itself from the
+    /// options; nothing free-form is passed.
+    RunTalon {
+        exe: PathBuf,
+        options: crate::talon::TalonOptions,
+    },
 }
 
 /// The line that stops the request the helper is working on.
@@ -86,6 +93,7 @@ impl Action {
             Action::HealthFix { fix } => fix.describe(),
             Action::HealthUndo { .. } => "undo a PC Health change".into(),
             Action::InstallApp { id, .. } => format!("install {id}"),
+            Action::RunTalon { .. } => "run Talon".into(),
         }
     }
 }
@@ -106,6 +114,10 @@ pub struct ElevatedJob {
 
 const OTHER_ACCOUNT: &str = "Windows gave admin rights to a different account, so this setting \
      for your account wasn't changed. Run NewGame+ from an account that is an administrator.";
+
+const OTHER_ACCOUNT_TALON: &str = "Windows gave admin rights to a different account, so Talon \
+     wasn't run: it would change that account's settings instead of yours. Run NewGame+ from an \
+     account that is an administrator.";
 
 /// The SID of the account this process runs as.
 pub fn current_user_sid() -> Option<String> {
@@ -226,9 +238,14 @@ fn perform_as(
             Action::HealthUndo { undo } => undo.apply(host.health.as_mut()).map(|_| String::new()),
             Action::InstallApp { id, source } => crate::apps::install_package(id, source, cancel)
                 .and_then(|o| serde_json::to_string(&o).map_err(|e| Error::msg(e.to_string()))),
+            // Talon changes the account's own settings too.
+            Action::RunTalon { .. } if other_account => Err(Error::msg(OTHER_ACCOUNT_TALON)),
+            Action::RunTalon { exe, options } => {
+                crate::talon::run(exe, options, cancel, |line| tracing::info!("talon: {line}"))
+            }
         };
         // Save after every action, so undo information is never lost.
-        if !matches!(action, Action::InstallApp { .. }) {
+        if !matches!(action, Action::InstallApp { .. } | Action::RunTalon { .. }) {
             journal.save(&job.journal)?;
         }
         out.results.push(ActionResult {

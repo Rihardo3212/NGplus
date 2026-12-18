@@ -15,6 +15,8 @@ use crate::{AppWindow, DriverRow, DriversState, HwRow};
 thread_local! {
     static LOADED: Cell<bool> = const { Cell::new(false) };
     static APPS: RefCell<Vec<SavedApp>> = const { RefCell::new(Vec::new()) };
+    /// What the last detection found, for Home's This PC card.
+    static HARDWARE: RefCell<Option<Hardware>> = const { RefCell::new(None) };
 }
 
 /// The step waiting for "Install" after its preview (any thread).
@@ -48,6 +50,11 @@ pub fn init(ui: &AppWindow) {
             ui.global::<DriversState>().set_install_stage(0);
         }
     });
+}
+
+/// The hardware found by the last detection, if it has run.
+pub fn hardware() -> Option<Hardware> {
+    HARDWARE.with_borrow(|h| h.clone())
 }
 
 pub fn on_enter(ui: &AppWindow) {
@@ -87,6 +94,8 @@ fn detect(ui: &AppWindow) {
                 }
             };
             LOADED.set(true);
+            HARDWARE.with_borrow_mut(|h| *h = Some(hw.clone()));
+            super::fill_pc(&ui);
             let list = drivers::suggest(&hw);
             APPS.with_borrow_mut(|a| *a = drivers::driver_apps(&list));
             state.set_hardware(model(hardware_rows(&hw)));

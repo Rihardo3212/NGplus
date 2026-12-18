@@ -222,6 +222,36 @@ pub fn ago(when: chrono::DateTime<chrono::FixedOffset>) -> String {
     }
 }
 
+/// Where the user is in back up → reset Windows → restore, for Home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetStep {
+    BackUp,
+    Reset,
+    Restore,
+    Done,
+}
+
+/// Works out the next step from when the newest backup was written, when
+/// this Windows account was made ([`crate::system::account_created`]) and
+/// when a restore last finished. An account made after the backup means
+/// Windows was reset since.
+pub fn reset_step(
+    backup: Option<chrono::DateTime<chrono::FixedOffset>>,
+    account: Option<chrono::DateTime<chrono::FixedOffset>>,
+    restored: Option<chrono::DateTime<chrono::FixedOffset>>,
+) -> ResetStep {
+    let Some(backup) = backup else {
+        return ResetStep::BackUp;
+    };
+    if restored.is_some_and(|r| r > backup) {
+        ResetStep::Done
+    } else if account.is_some_and(|a| a > backup) {
+        ResetStep::Restore
+    } else {
+        ResetStep::Reset
+    }
+}
+
 /// A backup found on disk.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FoundBackup {
@@ -293,6 +323,24 @@ pub fn check_location(dir: &BackupDir) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_step_follows_the_backup_the_account_and_the_restore() {
+        let t = |s: &str| Some(chrono::DateTime::parse_from_rfc3339(s).unwrap());
+        let backup = t("2026-12-01T10:00:00+00:00");
+        let before = t("2025-03-01T10:00:00+00:00");
+        let after = t("2026-12-02T10:00:00+00:00");
+        let later = t("2026-12-03T10:00:00+00:00");
+        assert_eq!(reset_step(None, before, None), ResetStep::BackUp);
+        assert_eq!(reset_step(backup, before, None), ResetStep::Reset);
+        assert_eq!(reset_step(backup, None, None), ResetStep::Reset);
+        assert_eq!(reset_step(backup, after, None), ResetStep::Restore);
+        assert_eq!(reset_step(backup, after, later), ResetStep::Done);
+        // A restore from before this backup doesn't count.
+        assert_eq!(reset_step(backup, after, before), ResetStep::Restore);
+        // Restored without a reset (kept the old account): still done.
+        assert_eq!(reset_step(backup, before, later), ResetStep::Done);
+    }
 
     #[test]
     fn layout_matches_plan() {

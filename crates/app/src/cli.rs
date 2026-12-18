@@ -78,6 +78,10 @@ pub enum Command {
         /// recommended plus the profile). Default: the profile's preset.
         #[arg(long)]
         preset: Option<String>,
+        /// Also run Talon before everything else (needs debloat), with the
+        /// options chosen in the app. See `ngplus talon --help`.
+        #[arg(long)]
+        talon: bool,
     },
     /// Turn settings that NewGame+ changed back to how they were.
     Undo {
@@ -101,6 +105,29 @@ pub enum Command {
         /// Put back every optimization and reinstall removed apps instead.
         #[arg(long)]
         undo_all: bool,
+        #[arg(long)]
+        preview: bool,
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Run Talon, an outside debloater (download and unzip it from its page
+    /// first). A restore point is made first; NewGame+ can't undo Talon.
+    /// Windows Update settings, the wallpaper and browsers are left alone.
+    Talon {
+        /// Talon.exe. Default: the one picked in the app, or the newest in
+        /// Downloads or on the Desktop.
+        #[arg(long)]
+        exe: Option<PathBuf>,
+        /// Also Talon's look changes (taskbar on the left, older right-click
+        /// menu, dark mode, Start pins cleared).
+        #[arg(long)]
+        look: bool,
+        /// Remove the Xbox app and Game Bar too (kept by default).
+        #[arg(long)]
+        remove_xbox: bool,
+        /// Remove Microsoft Edge. Can't be undone.
+        #[arg(long)]
+        remove_edge: bool,
         #[arg(long)]
         preview: bool,
         #[arg(long, short)]
@@ -240,6 +267,13 @@ pub enum ProfileAction {
     Check { file: PathBuf },
 }
 
+fn talon_missing() -> String {
+    format!(
+        "Talon not found in Downloads or on the Desktop. Get it from {}, unzip it, then use --exe <path to Talon.exe>",
+        ngplus_core::talon::PAGE
+    )
+}
+
 fn parse_preset(name: &str) -> anyhow::Result<Preset> {
     Preset::from_name(name)
         .with_context(|| format!("unknown preset \"{name}\"; use light, recommended or custom"))
@@ -295,6 +329,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
             replace_existing,
             skip_folders,
             preset,
+            talon,
         } => {
             let backup = match from {
                 Some(path) => BackupDir::new(path),
@@ -336,6 +371,16 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
                 let preset = parse_preset(&name)?;
                 opts.optimize = Some(OptimizeChoice::from_preset(preset, &opts.profile.optimize));
             }
+            if talon {
+                if !opts.parts.contains(&Part::Debloat) {
+                    bail!("--talon runs with debloat; add debloat to --only");
+                }
+                let exe = settings
+                    .talon
+                    .locate(Some(backup.root()))
+                    .with_context(talon_missing)?;
+                opts.talon = Some((exe, settings.talon.options));
+            }
             let steps = plan::restore_steps(&opts)?;
             run_steps(steps, preview, yes, Some(&backup), "restore")
         }
@@ -372,6 +417,28 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
                 return Ok(ExitCode::SUCCESS);
             }
             run_steps(steps, preview, yes, None, "optimize")
+        }
+        Command::Talon {
+            exe,
+            look,
+            remove_xbox,
+            remove_edge,
+            preview,
+            yes,
+        } => {
+            let exe = match exe {
+                Some(exe) => exe,
+                None => settings.talon.locate(None).with_context(talon_missing)?,
+            };
+            let talon = ngplus_core::talon::check(&exe)?;
+            println!("{} · {}", talon.describe(), talon.exe.display());
+            let options = ngplus_core::talon::TalonOptions {
+                look,
+                keep_xbox: !remove_xbox,
+                remove_edge,
+            };
+            let step = ngplus_core::talon::TalonStep::new(talon.exe, options);
+            run_steps(vec![Box::new(step)], preview, yes, None, "talon")
         }
         Command::Drivers {
             install,

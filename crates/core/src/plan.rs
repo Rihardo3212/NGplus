@@ -217,6 +217,9 @@ pub struct RestoreOptions {
     pub conflict: crate::folders::Conflict,
     /// Debloat & Optimize choices; `None` uses the profile's preset.
     pub optimize: Option<crate::optimize::OptimizeChoice>,
+    /// Also run Talon (with Debloat & optimize): its `Talon.exe` and the
+    /// user's choices.
+    pub talon: Option<(PathBuf, crate::talon::TalonOptions)>,
 }
 
 impl RestoreOptions {
@@ -229,16 +232,27 @@ impl RestoreOptions {
             skip_folders: Vec::new(),
             conflict: Default::default(),
             optimize: None,
+            talon: None,
         }
     }
 }
 
-/// Steps for "After reset": apps → saves → folders → settings → driver
+/// Steps for "After reset": (Talon, when chosen) → apps → saves → folders → settings → driver
 /// suggestions → restore point → debloat. The restore point sits right before Debloat & Optimize
 /// (the only part that changes Windows itself), so if it fails only that part
 /// is skipped.
 pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
     let mut steps: Vec<Box<dyn Step>> = Vec::new();
+    // Talon first: it removes apps and changes settings, so the apps and
+    // settings from the backup, put back after it, have the last word.
+    if opts.parts.contains(&Part::Debloat)
+        && let Some((exe, options)) = &opts.talon
+    {
+        steps.push(Box::new(crate::talon::TalonStep::new(
+            exe.clone(),
+            *options,
+        )));
+    }
     if opts.parts.contains(&Part::Apps) {
         let saved = crate::apps::read_saved(&opts.backup)?;
         let mut skip = opts.profile.apps.skip.clone();
@@ -387,6 +401,45 @@ mod tests {
         .unwrap();
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].title(), "Reinstall apps");
+    }
+
+    #[test]
+    fn talon_runs_first_and_only_with_debloat() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = BackupDir::new(dir.path());
+        let saved = crate::apps::SavedApps {
+            apps: vec![crate::apps::SavedApp {
+                id: "Git.Git".into(),
+                name: "Git".into(),
+                source: "winget".into(),
+            }],
+            manual: vec![],
+        };
+        crate::error::write_toml(backup.apps_dir().join("apps.toml"), &saved).unwrap();
+        let talon = Some((
+            PathBuf::from(r"D:\Talon\Talon.exe"),
+            crate::talon::TalonOptions::default(),
+        ));
+        let mut opts = RestoreOptions::new(
+            backup.clone(),
+            Profile::built_in_default(),
+            vec![Part::Apps, Part::Debloat],
+        );
+        opts.optimize = Some(crate::optimize::OptimizeChoice::default());
+        opts.talon = talon.clone();
+        let steps = restore_steps(&opts).unwrap();
+        let titles: Vec<String> = steps.iter().map(|s| s.title()).collect();
+        assert_eq!(titles, ["Run Talon", "Reinstall apps"]);
+
+        // Without Debloat & optimize ticked, no Talon.
+        let mut opts = RestoreOptions::new(backup, Profile::built_in_default(), vec![Part::Apps]);
+        opts.talon = talon;
+        let titles: Vec<String> = restore_steps(&opts)
+            .unwrap()
+            .iter()
+            .map(|s| s.title())
+            .collect();
+        assert_eq!(titles, ["Reinstall apps"]);
     }
 
     #[test]

@@ -34,6 +34,12 @@ export global AfterState {
     callback set-preset(int);
     callback toggle-folder(int);
     callback toggle-keep-both();
+    // Talon, the optional outside debloater, with Debloat & optimize.
+    in-out property <bool> talon-found;
+    in-out property <bool> talon-on;
+    in-out property <string> talon-status;
+    callback toggle-talon();
+    callback browse-talon();
     callback open-storage();
     callback make-preview();
     callback run();
@@ -330,6 +336,37 @@ export component AfterScreen inherits VerticalLayout {
                                             AfterState.set-preset(p);
                                         }
                                     }
+                                }
+                            }
+                            if card.key == "debloat" && card.available && card.checked: VerticalLayout {
+                                padding-left: 30px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Check {
+                                        horizontal-stretch: 1;
+                                        text: @tr("Also run Talon (outside tool, NewGame+ can't undo it)");
+                                        checked: AfterState.talon-on;
+                                        enabled: AfterState.talon-found;
+                                        box-size: 16px;
+                                        toggled => {
+                                            AfterState.toggle-talon();
+                                        }
+                                    }
+
+                                    LinkButton {
+                                        text: @tr("Find Talon.exe…");
+                                        clicked => {
+                                            AfterState.browse-talon();
+                                        }
+                                    }
+                                }
+
+                                if AfterState.talon-status != "": Text {
+                                    text: AfterState.talon-status;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-small;
+                                    wrap: word-wrap;
                                 }
                             }
                         }

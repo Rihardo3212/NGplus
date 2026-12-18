@@ -70,6 +70,24 @@ export struct BackupRow {
     pc: string,
 }
 
+// A finding from PC Health shown on Home; `group` and `row` index
+// HealthState.groups, for HealthState.act.
+export struct HomeItem {
+    label: string,
+    detail: string,
+    action: string,
+    group: int,
+    row: int,
+    // The button opens a folder or Settings instead of showing a preview.
+    opens: bool,
+}
+
+// A "label: value" line ("Graphics: RTX 4070").
+export struct InfoRow {
+    label: string,
+    value: string,
+}
+
 // The job that is running or just finished (backup, restore, optimize ...).
 export global JobState {
     in-out property <string> owner;
@@ -91,7 +109,7 @@ export global JobState {
     callback open-url(string);
 }
 
-// Things the whole app shows (status cards, update banner, busy work).
+// Things the whole app shows (Home, the update notice, busy work).
 export global AppState {
     in-out property <string> version;
     in-out property <string> profile-name: "Default";
@@ -99,6 +117,31 @@ export global AppState {
     in-out property <string> fresh-install: "Not tracked yet";
     in-out property <string> health: "No snapshot yet";
     in-out property <bool> health-warn;
+    // Number of PC Health findings, for the sidebar badge.
+    in-out property <int> health-count;
+
+    // Home: back up (1) → reset Windows (2) → restore (3); 4 = all done.
+    in-out property <int> reset-step: 1;
+    // The note under each of the three steps ("Done 2 days ago", "Next" ...).
+    in-out property <[string]> step-notes: ["", "", ""];
+    // Home's Last backup card; empty `backup-path` = no backup found.
+    in-out property <string> backup-path;
+    in-out property <string> backup-when;
+    in-out property <string> backup-apps: "–";
+    in-out property <string> backup-games: "–";
+    in-out property <string> backup-folders: "–";
+    in-out property <string> backup-settings: "–";
+    in-out property <string> backup-size;
+    // How full the backup drive is (0..1); below 0 when unknown.
+    in-out property <float> backup-drive-used: -1;
+    // Home's PC Health card: a few findings, or why there are none.
+    in-out property <[HomeItem]> new-items;
+    in-out property <bool> new-loading;
+    in-out property <bool> has-snapshot;
+    // Home's This PC card.
+    in-out property <[InfoRow]> pc-rows;
+    in-out property <string> disk-text;
+    in-out property <float> disk-used: -1;
     in-out property <bool> update-available;
     in-out property <string> update-version;
     in-out property <string> update-notes;
@@ -106,6 +149,8 @@ export global AppState {
     in-out property <string> update-status;
     in-out property <string> toast;
     callback update-now();
+    // Home's "Reset Windows": opens Ready to reset for the last backup.
+    callback go-reset();
     callback show-notes();
     callback open-url(string);
     callback open-path(string);

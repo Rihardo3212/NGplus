@@ -94,6 +94,8 @@ struct Before {
     /// The last backup job finished with every step done (not cancelled,
     /// nothing failed). Only then does "Ready to reset" say it's saved.
     backup_ok: bool,
+    /// Ready to reset was opened from Home: keep it when the screen opens.
+    keep_ready: bool,
 }
 
 /// What the saves scan found, for the card.
@@ -138,6 +140,7 @@ thread_local! {
         scanning: 0,
         scanned: false,
         backup_ok: false,
+        keep_ready: false,
     });
 }
 
@@ -274,10 +277,25 @@ pub fn init(ui: &AppWindow) {
     });
 }
 
+/// Home's "Get ready to reset": shows Ready to reset for a backup that's
+/// already made, without backing up again.
+pub fn open_ready(ui: &AppWindow, backup: BackupDir) {
+    if jobrun::is_running(ui) {
+        return;
+    }
+    with(|s| s.keep_ready = true);
+    ui.global::<BeforeState>().set_stage(3);
+    ready::enter(ui, backup);
+    ui.set_current_screen(crate::Screen::BeforeReset);
+}
+
 /// Called when the screen is opened.
 pub fn on_enter(ui: &AppWindow) {
     let state = ui.global::<BeforeState>();
     if state.get_stage() == 3 {
+        if with(|s| std::mem::take(&mut s.keep_ready)) {
+            return;
+        }
         // Coming back after "Ready to reset": start over.
         state.set_stage(0);
     }
@@ -1424,6 +1442,7 @@ mod tests {
             scanning: 0,
             scanned: false,
             backup_ok: false,
+            keep_ready: false,
         }
     }
 

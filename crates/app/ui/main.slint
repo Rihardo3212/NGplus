@@ -4,7 +4,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Screen, Sidebar } from "sidebar.slint";
 import { HomeScreen } from "home.slint";
-import { AppState, JobState } from "state.slint";
+import { AppState, JobState, HomeItem, InfoRow } from "state.slint";
 import { BeforeScreen, BeforeState } from "before.slint";
 import { AfterScreen, AfterState } from "after.slint";
 import { ReadyState } from "ready.slint";
@@ -13,7 +13,7 @@ import { DriversScreen, DriversState, DriverRow, HwRow } from "drivers.slint";
 import { HealthScreen, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow } from "health.slint";
 import { SettingsScreen, SettingsState, ProfileRow, CreditRow } from "settings.slint";
 
-export { Screen, AppState, JobState, BeforeState, AfterState, ReadyState, DebloatState, OptGroup, OptRow, DriversState, DriverRow, HwRow, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow, SettingsState, ProfileRow, CreditRow }
+export { Screen, AppState, JobState, HomeItem, InfoRow, BeforeState, AfterState, ReadyState, DebloatState, OptGroup, OptRow, DriversState, DriverRow, HwRow, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow, SettingsState, ProfileRow, CreditRow }
 
 export component AppWindow inherits Window {
     in-out property <Screen> current-screen: Screen.home;
@@ -52,6 +52,7 @@ export component AppWindow inherits Window {
             current <=> root.current-screen;
             version: AppState.version;
             profile-name: AppState.profile-name;
+            health-count: AppState.health-count;
         }
 
         ScrollView {

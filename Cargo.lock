@@ -2963,6 +2963,7 @@ dependencies = [
  "image",
  "ngplus-core",
  "open",
+ "resvg",
  "rfd",
  "serde",
  "slint",

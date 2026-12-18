@@ -34,6 +34,7 @@ pub mod saves;
 pub mod schedule;
 pub mod settings;
 pub mod system;
+pub mod talon;
 pub mod tweaks;
 pub mod update;
 pub mod usb;

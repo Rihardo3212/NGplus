@@ -74,6 +74,15 @@ pub fn windows_version() -> WindowsVersion {
     }
 }
 
+/// When the signed-in user's Windows account folder (`%USERPROFILE%`) was
+/// made. A clean reset or a new install makes a new one; Windows updates,
+/// even big feature updates, keep it.
+pub fn account_created() -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    let home = std::env::var_os("USERPROFILE").filter(|h| !h.is_empty())?;
+    let created = std::fs::metadata(home).ok()?.created().ok()?;
+    Some(chrono::DateTime::<chrono::Local>::from(created).fixed_offset())
+}
+
 /// This PC's name.
 pub fn computer_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into())
