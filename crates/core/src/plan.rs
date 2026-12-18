@@ -253,11 +253,14 @@ pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
             *options,
         )));
     }
+    // winget IDs the backup reinstalls; Debloat & optimize leaves those apps.
+    let mut restored: Vec<String> = Vec::new();
     if opts.parts.contains(&Part::Apps) {
         let saved = crate::apps::read_saved(&opts.backup)?;
         let mut skip = opts.profile.apps.skip.clone();
         skip.extend(opts.skip_apps.iter().cloned());
         let list = crate::apps::plan_install(&saved.apps, &opts.profile.apps.extra, &skip);
+        restored = list.iter().map(|a| a.id.clone()).collect();
         steps.push(Box::new(crate::apps::AppsRestore::new(list, saved.manual)));
     }
     if opts.parts.contains(&Part::Saves) && crate::saves::SavesRestore::has_saves(&opts.backup) {
@@ -303,10 +306,13 @@ pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
         steps.push(Box::new(crate::drivers::DriverSuggestions::new()));
     }
     if opts.parts.contains(&Part::Debloat) {
-        let choice = match &opts.optimize {
+        let mut choice = match &opts.optimize {
             Some(c) => c.clone(),
             None => crate::optimize::OptimizeChoice::from_profile(&opts.profile.optimize),
         };
+        // The backup has the last word here too: "Outlook (new)" isn't
+        // removed when the backup just put back Outlook for Windows.
+        choice.keep_apps_installed_by(&restored);
         steps.extend(choice.steps()?);
     }
     // After everything is back, and only if it all worked (the step checks

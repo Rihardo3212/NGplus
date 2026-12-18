@@ -451,6 +451,9 @@ component NewCard inherits Card {
 component PcCard inherits Card {
     callback navigate(Screen);
 
+    // Below 1200 px the card is too narrow for "PC Health" next to the count.
+    property <bool> narrow: Theme.window-width < 1200px;
+
     VerticalLayout {
         padding: Theme.card-padding;
         spacing: 12px;
@@ -469,12 +472,13 @@ component PcCard inherits Card {
                 color: Theme.text-muted;
             }
 
+            // Wraps rather than cuts: "AMD Radeon RX 78…" hides the model.
             Text {
                 horizontal-stretch: 1;
                 text: row.value;
                 color: Theme.text;
                 horizontal-alignment: right;
-                overflow: elide;
+                wrap: word-wrap;
             }
         }
 
@@ -512,20 +516,17 @@ component PcCard inherits Card {
 
                 Text {
                     horizontal-stretch: 1;
-                    min-width: 0;
-                    overflow: elide;
+                    wrap: word-wrap;
                     text: AppState.health-count == 1 ? @tr("1 thing to check") : @tr("{} things to check", AppState.health-count);
                     color: Theme.text;
                     font-size: Theme.font-size-small;
                     font-weight: 600;
                 }
 
-                Text {
+                if !root.narrow: Text {
                     text: @tr("PC Health");
                     color: Theme.text-muted;
                     font-size: Theme.font-size-small;
-                    min-width: 0;
-                    overflow: elide;
                 }
             }
         }
@@ -650,13 +651,15 @@ export component HomeScreen inherits VerticalLayout {
     bottom := HorizontalLayout {
         vertical-stretch: 1;
         spacing: Theme.card-gap;
-        min-height: 320px;
-        NewCard {
+        // As tall as the cards' content needs (the page scrolls then), so
+        // "Set up PC Health" isn't cut off on a 768 px screen.
+        min-height: max(320px, new-card.min-height, pc-card.min-height);
+        new-card := NewCard {
             width: (bottom.width - Theme.card-gap) * 0.63;
             navigate(screen) => { root.navigate(screen); }
         }
 
-        PcCard {
+        pc-card := PcCard {
             horizontal-stretch: 1;
             navigate(screen) => { root.navigate(screen); }
         }

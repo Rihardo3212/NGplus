@@ -52,6 +52,13 @@ impl OptimizeChoice {
         Self::from_preset(profile_preset(cfg), cfg)
     }
 
+    /// Leaves out the apps these winget or Store IDs install.
+    pub fn keep_apps_installed_by(&mut self, ids: &[String]) {
+        let catalog = crate::debloat::catalog();
+        self.apps
+            .retain(|id| !catalog.find(id).is_some_and(|a| a.installed_by(ids)));
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tweaks.is_empty() && self.apps.is_empty()
     }
@@ -215,6 +222,17 @@ mod tests {
         assert!(!c.apps.contains(&"Microsoft.BingNews".to_string()));
         assert!(!c.apps.contains(&"Clipchamp.Clipchamp".to_string()));
         assert!(c.apps.contains(&"Microsoft.Copilot".to_string()));
+    }
+
+    #[test]
+    fn apps_the_backup_reinstalls_are_kept() {
+        let mut c = OptimizeChoice::from_profile(&OptimizeConfig::default());
+        assert!(c.apps.contains(&"Microsoft.OutlookForWindows".to_string()));
+        assert!(c.apps.contains(&"Microsoft.MicrosoftOfficeHub".to_string()));
+        c.keep_apps_installed_by(&["Microsoft.Outlook".into(), "Microsoft.365Copilot".into()]);
+        assert!(!c.apps.contains(&"Microsoft.OutlookForWindows".to_string()));
+        assert!(!c.apps.contains(&"Microsoft.MicrosoftOfficeHub".to_string()));
+        assert!(c.apps.contains(&"Microsoft.BingNews".to_string()));
     }
 
     #[test]

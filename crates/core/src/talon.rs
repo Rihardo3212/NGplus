@@ -2,9 +2,9 @@
 //! extra for Debloat & Optimize.
 //!
 //! NewGame+ never downloads Talon: the user gets it from Talon's own page
-//! (it isn't signed and has no published checksums, so running a copy
-//! NewGame+ fetched by itself with admin rights would be trusting it
-//! blindly). NewGame+ finds the folder the user unzipped, checks that
+//! (it isn't signed, and its only checksum is inside Talon's install
+//! script, which also adds a Windows Security exclusion; NewGame+ runs
+//! neither). NewGame+ finds the folder the user unzipped, checks that
 //! `Talon.exe` says it is Talon, and runs it unattended (`headless=true`) in
 //! the admin helper, so there is no second admin prompt.
 //!
@@ -174,10 +174,12 @@ pub fn check_folder(exe: &Path) -> Result<()> {
 /// version information; Talon isn't started.
 pub fn check(exe: &Path) -> Result<Talon> {
     check_folder(exe)?;
-    let info: VersionInfo = process::powershell_json(&format!(
+    // `powershell_json` always answers with a list.
+    let infos: Vec<VersionInfo> = process::powershell_json(&format!(
         "(Get-Item -LiteralPath {}).VersionInfo | Select-Object ProductName, CompanyName, ProductVersion",
         process::ps_quote(&exe.to_string_lossy())
     ))?;
+    let info = infos.into_iter().next().unwrap_or_default();
     Ok(Talon {
         exe: exe.to_path_buf(),
         version: info.talon_version()?,
@@ -787,6 +789,16 @@ mod tests {
             ..talon
         };
         assert_eq!(no_version.talon_version().unwrap(), "(version unknown)");
+    }
+
+    #[test]
+    fn version_info_reads_powershells_list() {
+        // What `powershell_json` gets back on Windows for Talon.exe.
+        let text = r#"[{"ProductName":"Talon","CompanyName":"Raven Technologies Group LLC","ProductVersion":"2026.9.26.18"}]"#;
+        let infos: Vec<VersionInfo> = serde_json::from_str(text).unwrap();
+        assert_eq!(infos[0].talon_version().unwrap(), "2026.9.26.18");
+        // Read as one struct, the list fills the fields in order and fails.
+        assert!(serde_json::from_str::<VersionInfo>(text).is_err());
     }
 
     #[test]
