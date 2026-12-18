@@ -53,10 +53,8 @@ fn xml_location(header: &[u8]) -> Option<(u64, usize)> {
 /// The highest `<VERSION><BUILD>` in the WIM's UTF-16LE XML. The images of
 /// one ISO share a build, so the highest is that build.
 fn build_from_xml(bytes: &[u8]) -> Option<u32> {
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = pairs.iter().map(|&p| u16::from_le_bytes(p)).collect();
     let xml = String::from_utf16_lossy(&units);
     let mut best = None;
     let mut rest = xml.as_str();
