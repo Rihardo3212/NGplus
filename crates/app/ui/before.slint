@@ -226,6 +226,9 @@ component CategoryView inherits Card {
 
 export component BeforeScreen inherits VerticalLayout {
     callback go-home;
+    // In a small window "Saved to …" goes on its own line under the drive,
+    // so the drive's name isn't cut short.
+    property <bool> narrow: Theme.window-width < 1200px;
     padding-top: 40px;
     padding-bottom: 32px;
     padding-left: 48px;
@@ -242,36 +245,52 @@ export component BeforeScreen inherits VerticalLayout {
         }
 
         Card {
-            HorizontalLayout {
+            VerticalLayout {
                 padding: 16px;
                 padding-left: 18px;
-                spacing: 16px;
-                Text {
-                    text: @tr("Backup drive");
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    drive-label := Text {
+                        text: @tr("Backup drive");
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
 
-                ComboBox {
-                    horizontal-stretch: 1;
-                    model: BeforeState.drive-names;
-                    current-index: BeforeState.drive-index;
-                    selected => {
-                        BeforeState.select-drive(self.current-index);
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        model: BeforeState.drive-names;
+                        current-index: BeforeState.drive-index;
+                        selected => {
+                            BeforeState.select-drive(self.current-index);
+                        }
+                    }
+
+                    // "Saved to D:\NewGamePlus · updates the backup from
+                    // 2 days ago" can be long, so it wraps.
+                    if !root.narrow: Text {
+                        text: BeforeState.target;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    SecondaryButton {
+                        text: @tr("Refresh");
+                        clicked => {
+                            BeforeState.refresh();
+                        }
                     }
                 }
 
-                Text {
-                    text: BeforeState.target;
-                    color: Theme.text-muted;
-                    font-size: Theme.font-size-small;
-                    vertical-alignment: center;
-                }
-
-                SecondaryButton {
-                    text: @tr("Refresh");
-                    clicked => {
-                        BeforeState.refresh();
+                // Lined up with the drive list above it.
+                if root.narrow && BeforeState.target != "": HorizontalLayout {
+                    padding-left: drive-label.preferred-width + 16px;
+                    Text {
+                        text: BeforeState.target;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-size-small;
+                        wrap: word-wrap;
                     }
                 }
             }

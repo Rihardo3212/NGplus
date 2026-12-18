@@ -19,6 +19,7 @@ cargo fmt --all                                      # format
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p ngplus --example screenshots            # refresh docs/screenshots
+cargo run -p ngplus --example screenshots -- out 1024x768  # check the smallest screen
 ```
 
 CI runs the same checks on every push and pull request.
