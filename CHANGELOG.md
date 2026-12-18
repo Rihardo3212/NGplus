@@ -8,6 +8,14 @@ Versions below 1.0 are pre-releases for testing.
 ## [Unreleased]
 
 ### Fixed
+- The **From an ISO** card showed the build of setup.exe, not of Windows:
+  `Windows11_Client_x64_en-gb_26300_9457.iso` showed "build 26100",
+  because its setup.exe is 10.0.26100.9445. NewGame+ now reads the build
+  from the image itself, in the XML that `sources\install.wim` (or
+  `install.esd`) carries in its header, with no DISM and no admin rights.
+  The card shows that build, and the "older Windows, download Windows 11"
+  check uses it too. If the image can't be read, setup.exe's version is
+  used as before.
 - In a 1024 px wide window (found in a Hyper-V VM test on 2026-12-15) some
   pages ran past the right edge of the window instead of wrapping:
   - **Before reset**: "Saved to E:\NewGamePlus · updates the backup from

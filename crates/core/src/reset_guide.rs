@@ -126,6 +126,9 @@ pub struct MountedIso {
     pub setup: PathBuf,
     /// setup.exe's file version, e.g. "10.0.26100.1".
     pub version: String,
+    /// Build of the Windows image in `sources\install.wim` (or `.esd`).
+    /// setup.exe's build if that can't be read; it can be older than the
+    /// image (10.0.26100 on 26300 media).
     pub build: Option<u32>,
 }
 
@@ -142,6 +145,14 @@ impl MountedIso {
 /// "10.0.26100.1 (WinBuild.160101.0800)" → 26100
 pub fn build_from_version(version: &str) -> Option<u32> {
     version.split(['.', ' ']).nth(2)?.parse().ok()
+}
+
+/// The build of the Windows image in a setup `sources` folder, read from
+/// `install.wim` or `install.esd`.
+fn image_build(sources: &Path) -> Option<u32> {
+    ["install.wim", "install.esd"]
+        .iter()
+        .find_map(|name| crate::wim::image_build(&sources.join(name)))
 }
 
 /// Mounts the ISO (or finds where it's already mounted) and checks that it
@@ -190,10 +201,12 @@ pub fn mount_iso(iso: &Path) -> Result<MountedIso> {
         )));
     }
     let version = parsed.version.unwrap_or_default();
+    let build = image_build(Path::new(&format!(r"{drive}\sources")))
+        .or_else(|| build_from_version(&version));
     Ok(MountedIso {
         iso: iso.to_path_buf(),
         setup: PathBuf::from(format!(r"{drive}\setup.exe")),
-        build: build_from_version(&version),
+        build,
         version,
         drive,
     })
