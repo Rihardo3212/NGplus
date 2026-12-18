@@ -7,6 +7,8 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-18
+
 ### Fixed
 - The Talon card on **Debloat & Optimize** and "Also run Talon" in **After reset** said
   "could not read PowerShell output" instead of finding Talon. They now show
@@ -733,7 +735,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.17.0...v0.18.0
