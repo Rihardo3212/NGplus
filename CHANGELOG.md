@@ -7,6 +7,8 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-18
+
 ### Added
 - **Talon** ([raventechnologiesgroup.com/talon](https://raventechnologiesgroup.com/talon)), an
   outside debloater that goes further than NewGame+'s presets, can now be run from NewGame+:
@@ -716,7 +718,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.16.0...v0.17.0

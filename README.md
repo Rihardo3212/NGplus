@@ -89,7 +89,7 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 14 | App installs behind the one admin prompt, mouse and dark mode apply at once | ✅ Done (v0.16.0) |
 | 15 | Reinstall from an ISO without the Microsoft account (also offline); apps to install yourself listed in the app | ✅ Done (v0.17.0), fixed for Windows 11 24H2+ setup and VM tested (v0.18.1) |
 | 16 | Remove the old Windows (`C:\Windows.old`) after a restore, only if everything worked | ✅ Done (v0.18.0), VM tested |
-| 17 | Run Talon (an outside debloater) from Debloat & Optimize and After reset, after a restore point | 🧪 Built, not yet tested on Windows |
+| 17 | Run Talon (an outside debloater) from Debloat & Optimize and After reset, after a restore point | 🧪 In v0.19.0, not yet tested on Windows |
 
 The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design/).
 
