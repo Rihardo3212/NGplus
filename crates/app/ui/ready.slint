@@ -134,6 +134,9 @@ component WayCard inherits Card {
 
 export component ReadyView inherits VerticalLayout {
     callback go-home;
+    // Three cards need 3 × 240px side by side. In a smaller window the ISO
+    // card stays on the left and the other two stack on the right.
+    property <bool> stacked: Theme.window-width < 1080px;
     spacing: 24px;
 
     PageHeader {
@@ -162,11 +165,13 @@ export component ReadyView inherits VerticalLayout {
         color: Theme.text;
     }
 
-    HorizontalLayout {
+    GridLayout {
         spacing: Theme.card-gap;
-        alignment: stretch;
 
         WayCard {
+            row: 0;
+            col: 0;
+            rowspan: root.stacked ? 2 : 1;
             horizontal-stretch: 1;
             title: @tr("From an ISO");
             badge: @tr("RECOMMENDED");
@@ -350,6 +355,8 @@ export component ReadyView inherits VerticalLayout {
         }
 
         WayCard {
+            row: 0;
+            col: 1;
             horizontal-stretch: 1;
             title: @tr("Reset this PC");
             text: @tr("Built into Windows. Nothing to download first.");
@@ -389,6 +396,8 @@ export component ReadyView inherits VerticalLayout {
         }
 
         WayCard {
+            row: root.stacked ? 1 : 0;
+            col: root.stacked ? 1 : 2;
             horizontal-stretch: 1;
             title: @tr("USB stick");
             text: @tr("The cleanest install. Also works if Windows won't start.");

@@ -89,6 +89,8 @@ component BackupChoice inherits Rectangle {
                 font-weight: 600;
                 font-size: 15px;
                 color: Theme.text;
+                // A folder picked with Browse can be a long path.
+                wrap: word-wrap;
             }
 
             Text {

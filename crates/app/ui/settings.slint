@@ -64,6 +64,9 @@ component Row inherits HorizontalLayout {
 
 export component SettingsScreen inherits VerticalLayout {
     in property <string> version;
+    // The two columns side by side need about 970px; in a smaller window
+    // the second one goes under the first.
+    property <bool> stacked: Theme.window-width < 1200px;
     padding-top: 40px;
     padding-bottom: 32px;
     padding-left: 48px;
@@ -78,11 +81,12 @@ export component SettingsScreen inherits VerticalLayout {
         stage: 0;
     }
 
-    HorizontalLayout {
+    GridLayout {
         spacing: Theme.card-gap;
-        alignment: stretch;
 
         VerticalLayout {
+            row: 0;
+            col: 0;
             horizontal-stretch: 1;
             preferred-width: 200px;
             spacing: 16px;
@@ -244,6 +248,8 @@ export component SettingsScreen inherits VerticalLayout {
         }
 
         VerticalLayout {
+            row: root.stacked ? 1 : 0;
+            col: root.stacked ? 0 : 1;
             horizontal-stretch: 1;
             preferred-width: 200px;
             spacing: 16px;
