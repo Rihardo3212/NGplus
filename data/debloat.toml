@@ -11,6 +11,10 @@
 # "reinstall by hand".
 #
 # Every `store_id` was checked with `winget show --id <id> -s msstore`.
+#
+# `winget` lists the winget IDs that install the same package (checked
+# against PackageFamilyName in the winget-pkgs manifests). After reset leaves
+# an app alone when the backup reinstalls it under one of these IDs.
 
 [[app]]
 id = "Microsoft.BingNews"
@@ -41,6 +45,7 @@ id = "Microsoft.MicrosoftOfficeHub"
 name = "Microsoft 365 Copilot (Office hub)"
 preset = "recommended"
 store_id = "9WZDNCRD29V9"
+winget = ["Microsoft.365Copilot"]
 
 [[app]]
 id = "Microsoft.MicrosoftSolitaireCollection"
@@ -108,6 +113,7 @@ id = "MSTeams"
 name = "Microsoft Teams (personal)"
 preset = "custom"
 store_id = "XP8BT8DW290MPQ"
+winget = ["Microsoft.Teams"]
 
 [[app]]
 id = "Microsoft.OutlookForWindows"
@@ -115,6 +121,7 @@ name = "Outlook (new)"
 # Preinstalled on fresh Windows 11; people who use it get it back with Undo.
 preset = "recommended"
 store_id = "9NRX63209R7B"
+winget = ["Microsoft.Outlook"]
 
 [[app]]
 id = "Microsoft.MicrosoftStickyNotes"

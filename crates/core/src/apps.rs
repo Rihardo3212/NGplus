@@ -882,6 +882,9 @@ impl Step for AppsRestore {
 
     fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
         winget_version()?;
+        // Ask winget again: a step before this one (Talon) can remove apps
+        // that were installed when the preview was made.
+        self.installed_ids = None;
         let installed = self.installed().clone();
         let total = self.apps.len().max(1);
         let (mut ok, mut skipped) = (0, 0);

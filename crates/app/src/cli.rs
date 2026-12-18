@@ -754,11 +754,11 @@ fn run_profile(action: ProfileAction) -> anyhow::Result<ExitCode> {
 }
 
 fn print_health(r: &health::HealthReport) {
-    let gb = |b: u64| b as f64 / 1e9;
+    // Same units as the app and Explorer.
     println!(
-        "Windows drive: {:.0} GB free of {:.0} GB{}",
-        gb(r.now.disk_free),
-        gb(r.now.disk_total),
+        "Windows drive: {} free of {}{}",
+        ngplus_core::paths::format_bytes(r.now.disk_free),
+        ngplus_core::paths::format_bytes(r.now.disk_total),
         if r.now.low_disk() { "  [low]" } else { "" }
     );
     let Some(taken) = &r.baseline_taken else {

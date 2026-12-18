@@ -60,19 +60,22 @@ The command line does the same:
 
 Talon changes a lot and NewGame+ can't undo it, so test it only in the VM.
 
-1. In the VM, download Talon from <https://raventechnologiesgroup.com/talon>
+1. In the VM, get Talon's zip from <https://raventechnologiesgroup.com/talon>
    and unzip all of it into `Downloads` (keep the `presets` folder next to
-   `Talon.exe`). If Windows Security quarantines it, NewGame+ must say that
-   Windows Security blocked it, and not change anything; don't add an
-   exclusion.
+   `Talon.exe`). The free edition is offered as a one-line install script
+   (`irm ... | iex`); **don't run it**: it adds a Windows Security exclusion
+   for its folder. Use the zip it downloads, and check its SHA-256 against
+   the one in the script. If Windows Security quarantines Talon, NewGame+
+   must say that Windows Security blocked it, and not change anything; don't
+   add an exclusion.
 2. Open **Debloat & Optimize**. The Talon card must show "Talon
    <version> · ...\Talon.exe". Leave the options as they are (look
    changes off, Xbox app and Game Bar kept, Edge kept).
 3. **Preview Talon**: the preview starts with "Outside tool: NewGame+ can't
    undo it", lists the restore point, and says Windows Update settings are
    left alone. **Run Talon now**: one admin prompt. The progress line and the
-   job log show Talon's own messages ("Talon: ..."). It can take 10 to 30
-   minutes.
+   job log show Talon's own messages ("Talon: ..."). It took about 3 minutes
+   in the VM (2026.9.26.18); the preview allows for 10 to 30.
 4. Check that:
    - a restore point "NewGame+ before optimizing" is there
      (`Get-ComputerRestorePoint`),

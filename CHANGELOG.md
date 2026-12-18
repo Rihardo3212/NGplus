@@ -7,6 +7,21 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+### Fixed
+- The Talon card on **Debloat & Optimize** and "Also run Talon" in **After reset** said
+  "could not read PowerShell output" instead of finding Talon. They now show
+  "Talon <version> · ...\Talon.exe" (tested in a VM with Talon 2026.9.26.18).
+- **After reset** with **Debloat & optimize** no longer removes apps the backup just put
+  back: "Outlook for Windows", "Microsoft 365 Copilot" and "Microsoft Teams" from the backup
+  stay, and Recommended leaves out "Outlook (new)", the Office hub and Teams (personal) then.
+- **Reinstall apps** checks what's installed again when it starts, so an app that Talon
+  removed after the preview is installed again, not counted as "already installed".
+- **PC Health** and `ngplus health` give disk space in the same units as Home and File
+  Explorer (65.5 GB free of 235 GB, not 70 GB free of 252 GB).
+- **Home** at 1024 × 768: the graphics card and processor names wrap instead of being cut
+  off ("AMD Radeon RX 78…"), "50 things to check" is no longer cut off, and "Set up PC
+  Health" no longer runs past the bottom of its card.
+
 ## [0.19.0] - 2026-12-18
 
 ### Added

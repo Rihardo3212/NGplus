@@ -464,10 +464,6 @@ fn groups(r: &HealthReport) -> Vec<(HealthGroup, Vec<RowAction>)> {
     out
 }
 
-fn gb(bytes: u64) -> String {
-    format!("{:.0} GB", bytes as f64 / 1e9)
-}
-
 fn render(ui: &AppWindow) {
     let state = ui.global::<HealthState>();
     let report = with(|s| s.report.clone());
@@ -550,8 +546,9 @@ fn render(ui: &AppWindow) {
     }
 
     let total = r.now.disk_total.max(1);
-    state.set_disk_free(gb(r.now.disk_free).into());
-    state.set_disk_total(format!("free of {}", gb(r.now.disk_total)).into());
+    // Same units as Home and Explorer (65.5 GB, not 70 GB, for the same drive).
+    state.set_disk_free(format_bytes(r.now.disk_free).into());
+    state.set_disk_total(format!("free of {}", format_bytes(r.now.disk_total)).into());
     state.set_disk_used(1.0 - r.now.disk_free as f32 / total as f32);
     state.set_low_disk(r.now.low_disk());
 

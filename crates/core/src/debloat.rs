@@ -26,6 +26,22 @@ pub struct DebloatApp {
     /// Microsoft Store product ID, for reinstalling.
     #[serde(default)]
     pub store_id: Option<String>,
+    /// winget IDs that install this same package.
+    #[serde(default)]
+    pub winget: Vec<String>,
+}
+
+impl DebloatApp {
+    /// Whether one of these winget or Store IDs installs this app.
+    pub fn installed_by(&self, ids: &[String]) -> bool {
+        ids.iter().any(|id| {
+            self.winget.iter().any(|w| w.eq_ignore_ascii_case(id))
+                || self
+                    .store_id
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(id))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -764,6 +780,22 @@ apps = ["Microsoft.WindowsStore"]
         let kept = c.for_preset(Preset::Recommended, &["microsoft.bing*".into()]);
         assert!(!kept.iter().any(|i| i.starts_with("Microsoft.Bing")));
         assert!(kept.contains(&"Clipchamp.Clipchamp".to_string()));
+    }
+
+    #[test]
+    fn winget_ids_find_the_same_app() {
+        let c = catalog();
+        let outlook = c.find("Microsoft.OutlookForWindows").unwrap();
+        assert!(outlook.installed_by(&["microsoft.outlook".into()]));
+        assert!(outlook.installed_by(&["9NRX63209R7B".into()]), "Store ID");
+        assert!(!outlook.installed_by(&["Microsoft.Office".into()]));
+        let hub = c.find("Microsoft.MicrosoftOfficeHub").unwrap();
+        assert!(hub.installed_by(&["Microsoft.365Copilot".into()]));
+        assert!(
+            c.find("MSTeams")
+                .unwrap()
+                .installed_by(&["Microsoft.Teams".into()])
+        );
     }
 
     #[test]
