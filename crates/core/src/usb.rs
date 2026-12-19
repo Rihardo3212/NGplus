@@ -1,6 +1,6 @@
 //! "Prepare USB": adds an answer file (`Autounattend.xml`) and a copy of
-//! NewGame+ to a Windows install USB stick, so setup skips the Microsoft
-//! account and privacy screens and NewGame+ opens at the first sign-in.
+//! NGplus to a Windows install USB stick, so setup skips the Microsoft
+//! account and privacy screens and NGplus opens at the first sign-in.
 //!
 //! Setup still asks for the disk to install to, so nothing is wiped
 //! automatically. The local account is made by the answer file with the name
@@ -9,7 +9,7 @@
 //! lives in `data/autounattend.xml`.
 //!
 //! Nothing on the stick is deleted: an answer file that is already there and
-//! not ours is renamed first, and "remove" only removes NewGame+'s own files
+//! not ours is renamed first, and "remove" only removes NGplus's own files
 //! and puts the renamed one back.
 
 use std::path::{Path, PathBuf};
@@ -38,22 +38,46 @@ const RESERVED_NAMES: &[&str] = &[
     "system",
     "everyone",
 ];
-/// Found in every answer file NewGame+ writes.
-pub const MARKER: &str = "Made by NewGame+";
+/// Found in every answer file NGplus writes.
+pub const MARKER: &str = "Made by NGplus";
 /// Setup only looks for this name, at the root of the drive.
 pub const ANSWER_NAME: &str = "Autounattend.xml";
 /// An answer file that was already on the stick is renamed to this.
-pub const KEPT_NAME: &str = "Autounattend (before NewGame+).xml";
-/// Folder on the stick with the copy of NewGame+ (the answer file looks for it).
+pub const KEPT_NAME: &str = "Autounattend (before NGplus).xml";
+/// Folder on the stick with the copy of NGplus (the answer file looks for it).
 pub const SETUP_DIR: &str = "NewGamePlus-setup";
+/// What versions before 0.20.0 (then called NewGame+) wrote instead.
+const LEGACY_MARKER: &str = "Made by NewGame+";
+const LEGACY_KEPT_NAME: &str = "Autounattend (before NewGame+).xml";
 
-const README: &str = "This folder was added by NewGame+ (Prepare USB).\r\n\
+/// Is this answer file one that NGplus (or NewGame+) wrote?
+pub fn is_marked(text: &str) -> bool {
+    text.contains(MARKER) || text.contains(LEGACY_MARKER)
+}
+
+/// The kept answer file in `dir`: `name`, or `legacy` (the name versions
+/// called NewGame+ used) when only that one is there.
+pub(crate) fn kept_file(dir: &Path, name: &str, legacy: &str) -> PathBuf {
+    let new = dir.join(name);
+    let old = dir.join(legacy);
+    if !new.is_file() && old.is_file() {
+        old
+    } else {
+        new
+    }
+}
+
+fn kept_on(root: &Path) -> PathBuf {
+    kept_file(root, KEPT_NAME, LEGACY_KEPT_NAME)
+}
+
+const README: &str = "This folder was added by NGplus (Prepare USB).\r\n\
 \r\n\
 Windows setup copies ngplus.exe from here to the desktop and opens it at the\r\n\
 first sign-in. Autounattend.xml at the root of the stick makes setup skip the\r\n\
 Microsoft account and privacy screens.\r\n\
 \r\n\
-To install Windows the normal way, use \"Remove from USB\" in NewGame+, or\r\n\
+To install Windows the normal way, use \"Remove from USB\" in NGplus, or\r\n\
 delete Autounattend.xml and this folder.\r\n";
 
 /// A drive that holds Windows setup.
@@ -86,27 +110,25 @@ impl InstallUsb {
     }
 }
 
-/// What NewGame+ finds on a setup stick.
+/// What NGplus finds on a setup stick.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsbState {
-    /// `Autounattend.xml` is NewGame+'s.
+    /// `Autounattend.xml` is NGplus's.
     pub prepared: bool,
     /// An `Autounattend.xml` from someone else is at the root.
     pub other_answer_file: bool,
-    /// An earlier answer file NewGame+ renamed is there.
+    /// An earlier answer file NGplus renamed is there.
     pub kept_answer_file: bool,
 }
 
 impl UsbState {
     pub fn read(root: &Path) -> UsbState {
         let answer = root.join(ANSWER_NAME);
-        let ours = std::fs::read_to_string(&answer)
-            .map(|t| t.contains(MARKER))
-            .ok();
+        let ours = std::fs::read_to_string(&answer).map(|t| is_marked(&t)).ok();
         UsbState {
             prepared: ours == Some(true) && root.join(SETUP_DIR).join("ngplus.exe").is_file(),
             other_answer_file: answer.is_file() && ours != Some(true),
-            kept_answer_file: root.join(KEPT_NAME).is_file(),
+            kept_answer_file: kept_on(root).is_file(),
         }
     }
 }
@@ -207,7 +229,7 @@ fn io<'a>(action: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -
     move |e| Error::io(action, path, e)
 }
 
-/// Adds the answer file and NewGame+ to a setup stick.
+/// Adds the answer file and NGplus to a setup stick.
 pub struct PrepareUsbStep {
     root: PathBuf,
     exe: PathBuf,
@@ -294,7 +316,7 @@ impl Step for PrepareUsbStep {
         items.push(PreviewItem::new(
             ItemKind::Warning,
             "Keep the stick in",
-            "until the desktop shows, so NewGame+ can be copied over",
+            "until the desktop shows, so NGplus can be copied over",
         ));
         Ok(Preview {
             summary: format!("Prepare the setup USB on {}", self.root.display()),
@@ -316,10 +338,10 @@ impl Step for PrepareUsbStep {
         }
         let dir = self.root.join(SETUP_DIR);
         std::fs::create_dir_all(&dir).map_err(io("create", &dir))?;
-        ctx.progress(0.2, "Copying NewGame+…");
+        ctx.progress(0.2, "Copying NGplus…");
         let target = dir.join("ngplus.exe");
         std::fs::copy(&self.exe, &target).map_err(io("copy to", &target))?;
-        ctx.log(format!("copied NewGame+ to {}", target.display()));
+        ctx.log(format!("copied NGplus to {}", target.display()));
         let readme = dir.join("README.txt");
         std::fs::write(&readme, README).map_err(io("write", &readme))?;
         ctx.progress(0.9, "Writing the answer file…");
@@ -343,7 +365,7 @@ impl Step for PrepareUsbStep {
     }
 }
 
-/// Takes NewGame+'s files off a setup stick and puts back an answer file it
+/// Takes NGplus's files off a setup stick and puts back an answer file it
 /// renamed.
 pub struct UnprepareUsbStep {
     root: PathBuf,
@@ -358,7 +380,7 @@ impl UnprepareUsbStep {
         let dir = self.root.join(SETUP_DIR);
         let mut out = Vec::new();
         let answer = self.root.join(ANSWER_NAME);
-        if std::fs::read_to_string(&answer).is_ok_and(|t| t.contains(MARKER)) {
+        if std::fs::read_to_string(&answer).is_ok_and(|t| is_marked(&t)) {
             out.push(answer);
         }
         for f in ["ngplus.exe", "README.txt"] {
@@ -387,7 +409,7 @@ impl Step for UnprepareUsbStep {
                         .unwrap_or(p)
                         .display()
                         .to_string(),
-                    "added by NewGame+",
+                    "added by NGplus",
                 )
             })
             .collect();
@@ -395,12 +417,15 @@ impl Step for UnprepareUsbStep {
         if state.kept_answer_file && !state.other_answer_file {
             items.push(PreviewItem::new(
                 ItemKind::Change,
-                KEPT_NAME,
+                kept_on(&self.root)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| KEPT_NAME.into()),
                 format!("renamed back to {ANSWER_NAME}"),
             ));
         }
         let summary = if items.is_empty() {
-            "Nothing from NewGame+ on this stick".to_string()
+            "Nothing from NGplus on this stick".to_string()
         } else {
             format!("Make {} a normal setup USB again", self.root.display())
         };
@@ -418,7 +443,7 @@ impl Step for UnprepareUsbStep {
         let state = UsbState::read(&self.root);
         let mut restored = false;
         if state.kept_answer_file && !state.other_answer_file {
-            let kept = self.root.join(KEPT_NAME);
+            let kept = kept_on(&self.root);
             let answer = self.root.join(ANSWER_NAME);
             std::fs::rename(&kept, &answer).map_err(io("rename", &kept))?;
             ctx.log(format!("put back {}", answer.display()));
@@ -538,9 +563,9 @@ mod tests {
         // The exe ends up on the user's own desktop, where it can replace
         // itself when updating (the Public desktop needs admin rights).
         assert!(!text.contains("%PUBLIC%"));
-        assert!(text.contains(r#""%USERPROFILE%\Desktop\NewGame+.exe""#));
+        assert!(text.contains(r#""%USERPROFILE%\Desktop\NGplus.exe""#));
         // Explorer waits for RunOnce entries before the desktop counts as
-        // ready; NewGame+ stays open, so it must be started, not run.
+        // ready; NGplus stays open, so it must be started, not run.
         assert!(text.contains(r#"/d "cmd.exe /c start \"\" "#));
     }
 
@@ -630,6 +655,26 @@ mod tests {
         );
         assert!(!root.join(KEPT_NAME).exists());
         assert!(root.join(SETUP_DIR).join("notes.txt").is_file());
+    }
+
+    #[test]
+    fn a_stick_prepared_under_the_old_name_is_undone() {
+        let (_d, root, exe) = stick();
+        run(&mut PrepareUsbStep::new(&root, &exe, "Alex"));
+        // What NewGame+ (before 0.20.0) left: its marker and kept name.
+        let answer = root.join(ANSWER_NAME);
+        let text = std::fs::read_to_string(&answer).unwrap();
+        std::fs::write(&answer, text.replace(MARKER, LEGACY_MARKER)).unwrap();
+        std::fs::write(root.join(LEGACY_KEPT_NAME), "<unattend>mine</unattend>").unwrap();
+        let state = UsbState::read(&root);
+        assert!(state.prepared && state.kept_answer_file);
+
+        run(&mut UnprepareUsbStep::new(&root));
+        assert_eq!(
+            std::fs::read_to_string(&answer).unwrap(),
+            "<unattend>mine</unattend>"
+        );
+        assert!(!root.join(LEGACY_KEPT_NAME).exists());
     }
 
     #[test]

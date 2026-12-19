@@ -1,6 +1,6 @@
 [package]
 name = "ngplus-core"
-description = "Core logic for NewGame+ (no UI code)"
+description = "Core logic for NGplus (no UI code)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

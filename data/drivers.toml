@@ -1,6 +1,6 @@
 # Where to get drivers, by hardware maker (PLAN.md 5.6).
 #
-# NewGame+ opens these pages and never downloads drivers itself. A maker's
+# NGplus opens these pages and never downloads drivers itself. A maker's
 # own driver app can be installed with winget (`app`, `app_source`), with a
 # preview first; the app then installs the drivers.
 # Windows Update comes first: it installs most drivers on its own.

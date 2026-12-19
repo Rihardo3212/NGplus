@@ -1,4 +1,4 @@
-//! Core logic for NewGame+.
+//! Core logic for NGplus.
 //!
 //! Everything that does real work (backups, restores, tweaks, health checks)
 //! lives in this crate. It must never depend on the UI toolkit, so the same
@@ -43,11 +43,11 @@ pub mod wim;
 pub use error::{Error, Result};
 
 /// Display name of the application.
-pub const APP_NAME: &str = "NewGame+";
+pub const APP_NAME: &str = "NGplus";
 
 /// Version of the application, taken from `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// GitHub repository the app is published from.
 pub const REPO_OWNER: &str = "Rihardo3212";
-pub const REPO_NAME: &str = "newgame-plus";
+pub const REPO_NAME: &str = "NGplus";

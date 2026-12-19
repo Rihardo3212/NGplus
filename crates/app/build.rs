@@ -13,10 +13,10 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_manifest_file("ngplus.manifest")
             .set_icon("../../assets/ngplus.ico")
-            .set("ProductName", "NewGame+")
-            .set("FileDescription", "NewGame+")
+            .set("ProductName", "NGplus")
+            .set("FileDescription", "NGplus")
             .set("OriginalFilename", "ngplus.exe")
-            .set("LegalCopyright", "MIT License, NewGame+ contributors");
+            .set("LegalCopyright", "MIT License, NGplus contributors");
         res.compile().expect("failed to embed Windows resources");
     }
 }

@@ -891,7 +891,7 @@ impl Step for AppsRestore {
         let mut failed: Vec<(String, String)> = Vec::new();
         let mut retry: Vec<String> = Vec::new();
         let mut needs_restart: Vec<String> = Vec::new();
-        // Through the admin helper until that isn't possible; NewGame+ run
+        // Through the admin helper until that isn't possible; NGplus run
         // as admin installs directly.
         let mut as_admin = !crate::elevate::is_elevated();
         for (i, app) in self.apps.iter().enumerate() {
@@ -944,7 +944,7 @@ impl Step for AppsRestore {
                     skipped += 1;
                 }
                 InstallOutcome::NotAsAdmin => {
-                    let why = "winget won't install it with admin rights, and NewGame+ has them"
+                    let why = "winget won't install it with admin rights, and NGplus has them"
                         .to_string();
                     ctx.log(format!("{} failed: {why}", app.id));
                     failed.push((app.name.clone(), why));

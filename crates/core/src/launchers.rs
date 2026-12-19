@@ -626,10 +626,10 @@ impl Step for LaunchersBackup {
 /// What After reset changed in Epic's records, so it can be undone.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EpicJournal {
-    /// `.item` files NewGame+ added to Epic's Manifests folder.
+    /// `.item` files NGplus added to Epic's Manifests folder.
     #[serde(default)]
     pub added_manifests: Vec<PathBuf>,
-    /// AppNames NewGame+ added to `LauncherInstalled.dat`.
+    /// AppNames NGplus added to `LauncherInstalled.dat`.
     #[serde(default)]
     pub added_entries: Vec<String>,
 }
@@ -1116,26 +1116,20 @@ impl Step for LaunchersUndo {
         let mut items: Vec<PreviewItem> = journal
             .added_manifests
             .iter()
-            .map(|p| {
-                PreviewItem::new(
-                    ItemKind::Remove,
-                    p.display().to_string(),
-                    "added by NewGame+",
-                )
-            })
+            .map(|p| PreviewItem::new(ItemKind::Remove, p.display().to_string(), "added by NGplus"))
             .collect();
         items.extend(journal.added_entries.iter().map(|a| {
             PreviewItem::new(
                 ItemKind::Remove,
                 format!("{a} in LauncherInstalled.dat"),
-                "added by NewGame+; the game's files stay",
+                "added by NGplus; the game's files stay",
             )
         }));
         Ok(Preview {
             summary: if journal.is_empty() {
                 "Nothing to undo".into()
             } else {
-                "Epic forgets the games NewGame+ re-linked (their files stay)".into()
+                "Epic forgets the games NGplus re-linked (their files stay)".into()
             },
             items,
         })

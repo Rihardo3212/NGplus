@@ -1,4 +1,4 @@
-//! Running admin-only actions. NewGame+ runs as the normal user; the first
+//! Running admin-only actions. NGplus runs as the normal user; the first
 //! time a job needs admin rights it starts itself once more, elevated
 //! (`ngplus.exe elevated-session <pipe> <pid>`), and Windows shows its usual
 //! UAC prompt. That helper stays for the rest of the job and does the admin
@@ -113,10 +113,10 @@ pub struct ElevatedJob {
 }
 
 const OTHER_ACCOUNT: &str = "Windows gave admin rights to a different account, so this setting \
-     for your account wasn't changed. Run NewGame+ from an account that is an administrator.";
+     for your account wasn't changed. Run NGplus from an account that is an administrator.";
 
 const OTHER_ACCOUNT_TALON: &str = "Windows gave admin rights to a different account, so Talon \
-     wasn't run: it would change that account's settings instead of yours. Run NewGame+ from an \
+     wasn't run: it would change that account's settings instead of yours. Run NGplus from an \
      account that is an administrator.";
 
 /// The SID of the account this process runs as.

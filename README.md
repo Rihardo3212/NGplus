@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="88" alt="NewGame+ logo">
+<img src="assets/logo.svg" width="88" alt="NGplus logo">
 
-# NewGame+
+# NGplus
 
 **Fresh Windows. Keep your progress.**
 
 A free, open-source Windows 11 tool that makes reinstalling Windows painless:
 back up before you reset, restore everything after, then debloat and keep your PC feeling new.
 
-[![CI](https://github.com/Rihardo3212/newgame-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/Rihardo3212/newgame-plus/actions/workflows/ci.yml)
+[![CI](https://github.com/Rihardo3212/NGplus/actions/workflows/ci.yml/badge.svg)](https://github.com/Rihardo3212/NGplus/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4ADE80.svg)](LICENSE)
 ![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D4.svg)
 ![Rust](https://img.shields.io/badge/rust-2024%20edition-B7410E.svg)
@@ -17,17 +17,17 @@ back up before you reset, restore everything after, then debloat and keep your P
 </div>
 
 > [!IMPORTANT]
-> **NewGame+ is in early development.** Pre-releases are for testing: try them in a virtual machine or
+> **NGplus is in early development.** Pre-releases are for testing: try them in a virtual machine or
 > Windows Sandbox before trusting them with a real reset. See the [roadmap](#roadmap) for what works so far.
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="820" alt="NewGame+ Home: your reset step by step, the last backup, what is new since the fresh install and this PC">
+  <img src="docs/screenshots/home.png" width="820" alt="NGplus Home: your reset step by step, the last backup, what is new since the fresh install and this PC">
 </p>
 
 ## What it does
 
 Reinstalling Windows is the best fix for a slow or messy PC, but nobody likes setting everything up again.
-NewGame+ turns it into two steps:
+NGplus turns it into two steps:
 
 1. **Before reset**: save your apps list, game saves, chosen folders and Windows settings to another drive.
 2. **After reset**: on the fresh Windows, one click reinstalls your apps, restores your saves and settings, then debloats and optimizes.
@@ -43,13 +43,13 @@ NewGame+ turns it into two steps:
 | 🔧 | **Drivers** | Finds your graphics card, processor and motherboard, installs the NVIDIA app or Intel Driver & Support Assistant with winget, and opens the right driver pages (after Windows Update) |
 | 🩺 | **PC Health** | Shows what crept in since your fresh install (startup apps, services, tasks, programs), turns it off with one click (always undoable), clears temp files and shader caches, and can check once a week by itself |
 | 🧭 | **Reset guide** | Walks you through reinstalling from an ISO, *Reset this PC* or a USB stick, with the right warnings. Afterwards *After reset* can remove the old Windows (`C:\Windows.old`) once everything is back, if you tick it |
-| 💾 | **Prepare USB** | Makes a Windows setup USB skip the Microsoft account and privacy screens, make a local account with the name you pick, and open NewGame+ at the first sign-in (you still pick the disk). **Reinstall from an ISO** does the same for setup started from a mounted ISO inside Windows (you still pick the partition Windows is on) |
+| 💾 | **Prepare USB** | Makes a Windows setup USB skip the Microsoft account and privacy screens, make a local account with the name you pick, and open NGplus at the first sign-in (you still pick the disk). **Reinstall from an ISO** does the same for setup started from a mounted ISO inside Windows (you still pick the partition Windows is on) |
 
 ## Principles
 
 - **Preview first.** Every step shows exactly what it will do before it does it.
 - **Everything is reversible.** Each tweak stores the previous value; *Undo all* brings it back. A System Restore point is created before optimizing. The one exception is Talon, an optional outside tool: its preview says so, and only the restore point made right before it can take it back.
-- **Your files are safe.** NewGame+ never deletes your files and asks before overwriting anything.
+- **Your files are safe.** NGplus never deletes your files and asks before overwriting anything.
 - **Honest optimization.** No "registry speed hacks". It never disables Windows Update, Defender, UAC, the page file or security mitigations. On modern PCs the speed-up comes from fewer background apps, not magic tweaks.
 - **Portable.** A single `.exe` that runs straight from your backup drive, no install needed.
 - **No telemetry.** The only network calls are the update check, winget and the one-time Ludusavi download.
@@ -57,7 +57,7 @@ NewGame+ turns it into two steps:
 
 ## Download
 
-Get the latest pre-release from the [Releases](https://github.com/Rihardo3212/newgame-plus/releases) page.
+Get the latest pre-release from the [Releases](https://github.com/Rihardo3212/NGplus/releases) page.
 It is a single portable `ngplus.exe`: put it on your backup drive and run it from there.
 From v0.8.0 on it updates itself: when a newer version is out, Home offers it at the top, and the
 download is checked against its SHA-256 checksum before the exe is replaced.
@@ -80,7 +80,7 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 5 | Hardware detection and driver suggestions | ✅ Done (v0.6.0) |
 | 6 | PC Health snapshots and cleanup | ✅ Done (v0.7.0) |
 | 7 | Icon, Settings & About, profile import/export, in-app updater | ✅ Done (v0.8.0) |
-| 8 | Prepare USB: setup without the Microsoft account, NewGame+ opens after | ✅ Done (v0.9.0) |
+| 8 | Prepare USB: setup without the Microsoft account, NGplus opens after | ✅ Done (v0.9.0) |
 | 9 | Game launchers: Steam library folders and Epic installs come back | ✅ Done (v0.10.0) |
 | 10 | Driver apps via winget, scheduled health checks, community profiles, more tweaks | ✅ Done (v0.11.0) |
 | 11 | One admin prompt per job, small screens (1024×768), scrolling and layout fixes | ✅ Done (v0.12.0) |
@@ -120,7 +120,7 @@ ngplus backup --to E:                  # save to E:\NewGamePlus (asks first)
 ngplus restore --preview               # finds the backup on any drive
 ngplus restore --from E:\NewGamePlus --only apps --yes
 ngplus restore --only folders --replace-existing   # keep both when a file differs
-ngplus undo --all --preview            # settings NewGame+ changed, back to before
+ngplus undo --all --preview            # settings NGplus changed, back to before
 ngplus optimize --preset recommended --preview   # Debloat & Optimize on its own
 ngplus optimize --undo-all             # optimizations back, removed apps reinstalled
 ngplus talon --preview                 # run Talon (download and unzip it first); see below
@@ -136,7 +136,7 @@ ngplus health --weekly on              # check every Sunday (off: --weekly off)
 ngplus profile list                    # profiles; also: use <name>, import <file>, export <file>
 ngplus profile check my.toml           # before sharing it in profiles/community
 ngplus launchers --preview             # games on other drives and how they come back
-ngplus launchers --undo                # Epic forgets the games NewGame+ re-linked
+ngplus launchers --undo                # Epic forgets the games NGplus re-linked
 ngplus usb --account Alex --preview    # prepare a Windows setup USB (finds it by itself)
 ngplus usb --remove                    # make it a normal setup USB again
 ngplus iso-setup --account Alex --preview  # setup from a mounted ISO without the Microsoft account
@@ -150,20 +150,20 @@ The backup can't go on the Windows drive, because a reset wipes it.
 ## Talon
 
 [Talon](https://raventechnologiesgroup.com/talon) by Raven Technologies Group is a debloater
-that goes further than NewGame+'s presets: more preinstalled apps, OneDrive and the new Outlook,
-Windows AI packages, a few services. NewGame+ can run it for you, unattended and without a
+that goes further than NGplus's presets: more preinstalled apps, OneDrive and the new Outlook,
+Windows AI packages, a few services. NGplus can run it for you, unattended and without a
 second admin prompt, from **Debloat & Optimize** (the Talon card) or with **Debloat & optimize**
 in **After reset** ("Also run Talon").
 
 - **You download Talon yourself** from its page and unzip it (into Downloads, onto the Desktop or
-  into the backup folder, where NewGame+ finds it; or pick `Talon.exe`). NewGame+ never downloads
-  it: Talon isn't code-signed and has no published checksums. NewGame+ checks that the file says
+  into the backup folder, where NGplus finds it; or pick `Talon.exe`). NGplus never downloads
+  it: Talon isn't code-signed and has no published checksums. NGplus checks that the file says
   it's Talon by Raven Technologies Group and shows its version. If Windows Security blocks it,
-  NewGame+ says so; it never adds exceptions to Windows Security.
-- **NewGame+ can't undo Talon.** A restore point is made right before it, and Talon doesn't run
+  NGplus says so; it never adds exceptions to Windows Security.
+- **NGplus can't undo Talon.** A restore point is made right before it, and Talon doesn't run
   without one. Talon is never part of *Undo all*.
 - **What runs** follows Talon's own presets from its folder: "Standard (No Visual Changes)", or
-  "Standard" if you tick Talon's look changes. NewGame+ always turns off Talon's Windows Update
+  "Standard" if you tick Talon's look changes. NGplus always turns off Talon's Windows Update
   step (it delays feature updates by a year and leaves out drivers), its wallpaper, browser and
   program installs, and Group Policy. The Xbox app and Game Bar are kept unless you untick that;
   Edge is only removed if you tick it. Talon also clears the taskbar pins when it removes OneDrive
@@ -177,8 +177,8 @@ You need Windows 11, [Rust](https://rustup.rs/) (stable) and the MSVC build tool
 (*Desktop development with C++* in the Visual Studio installer).
 
 ```powershell
-git clone https://github.com/Rihardo3212/newgame-plus.git
-cd newgame-plus
+git clone https://github.com/Rihardo3212/NGplus.git
+cd NGplus
 cargo run -p ngplus            # debug build, opens the app
 cargo build --release          # target\release\ngplus.exe
 cargo test --workspace         # unit and UI navigation tests
@@ -202,12 +202,12 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Works well with
 
-NewGame+ debloats **after** Windows is installed, so every change is visible and reversible, and it also works with *Reset this PC*.
-If you prefer a trimmed Windows ISO, [Chris Titus Tech's WinUtil](https://github.com/ChrisTitusTech/winutil) can make one, and NewGame+ works fine on top of it.
+NGplus debloats **after** Windows is installed, so every change is visible and reversible, and it also works with *Reset this PC*.
+If you prefer a trimmed Windows ISO, [Chris Titus Tech's WinUtil](https://github.com/ChrisTitusTech/winutil) can make one, and NGplus works fine on top of it.
 
 ## Credits
 
-- [Ludusavi](https://github.com/mtkennerly/ludusavi) by mtkennerly finds and backs up game saves. NewGame+ downloads it on first use; it is not bundled.
+- [Ludusavi](https://github.com/mtkennerly/ludusavi) by mtkennerly finds and backs up game saves. NGplus downloads it on first use; it is not bundled.
 - [winget](https://github.com/microsoft/winget-cli) reinstalls apps.
 - [Slint](https://slint.dev) powers the UI, used under the Slint Royalty-free License.
 - [Inter](https://rsms.me/inter/) and [Space Grotesk](https://github.com/floriankarsten/space-grotesk) fonts, under the SIL Open Font License.
@@ -216,5 +216,5 @@ If you prefer a trimmed Windows ISO, [Chris Titus Tech's WinUtil](https://github
 
 ## License
 
-NewGame+ is released under the [MIT License](LICENSE).
-NewGame+ is not affiliated with Microsoft. Windows is a trademark of Microsoft Corporation.
+NGplus is released under the [MIT License](LICENSE).
+NGplus is not affiliated with Microsoft. Windows is a trademark of Microsoft Corporation.

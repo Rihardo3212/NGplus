@@ -3,11 +3,11 @@ resolver = "3"
 members = ["crates/core", "crates/app"]
 
 [workspace.package]
-version = "0.19.1"
+version = "0.20.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
-repository = "https://github.com/Rihardo3212/newgame-plus"
+repository = "https://github.com/Rihardo3212/NGplus"
 publish = false
 
 [workspace.dependencies]

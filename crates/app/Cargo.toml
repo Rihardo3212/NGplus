@@ -1,6 +1,6 @@
 [package]
 name = "ngplus"
-description = "NewGame+: fresh Windows, keep your progress"
+description = "NGplus: fresh Windows, keep your progress"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

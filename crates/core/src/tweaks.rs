@@ -321,7 +321,7 @@ pub fn parse_catalog(text: &str) -> Result<Vec<Tweak>> {
         if let Some(what) = never_do(t) {
             return Err(Error::parse(
                 "tweaks.toml",
-                format!("{} touches {what}, which NewGame+ never changes", t.id),
+                format!("{} touches {what}, which NGplus never changes", t.id),
             ));
         }
     }
@@ -517,7 +517,7 @@ fn key_and_parents(key: &str) -> Vec<String> {
 
 /// Turns a tweak on, recording the old values first. Applying a tweak that's
 /// already in the journal keeps the original record, so undo still goes back
-/// to how it was before NewGame+ touched it. Returns the restart still
+/// to how it was before NGplus touched it. Returns the restart still
 /// needed for the change to show.
 pub fn apply(host: &mut Host, journal: &mut Journal, tweak: &Tweak) -> Result<Restart> {
     let new_entry = journal.get(&tweak.id).is_none();
@@ -794,7 +794,7 @@ impl Step for SettingsBackup {
             items.push(PreviewItem::new(
                 ItemKind::Info,
                 "No settings to carry over",
-                "none of the settings NewGame+ knows are turned on here",
+                "none of the settings NGplus knows are turned on here",
             ));
         }
         let mut summary = format!("{} to carry over", plural(found.len(), "setting"));
@@ -937,7 +937,7 @@ impl Step for SettingsRestore {
                 Plan::Unknown(id) => PreviewItem::new(
                     ItemKind::Warning,
                     id,
-                    "this version of NewGame+ doesn't know this setting; skipped",
+                    "this version of NGplus doesn't know this setting; skipped",
                 ),
             });
             if let Plan::Apply(t) = p
@@ -1023,7 +1023,7 @@ impl Step for SettingsRestore {
 // ---------------------------------------------------------------------------
 // Undo step
 
-/// Puts settings back to how they were before NewGame+ changed them.
+/// Puts settings back to how they were before NGplus changed them.
 pub struct SettingsUndo {
     /// `None`: everything in the journal.
     ids: Option<Vec<String>>,
@@ -1115,14 +1115,14 @@ impl Step for SettingsUndo {
             PreviewItem::new(
                 ItemKind::Info,
                 id,
-                "NewGame+ didn't change this one; nothing to undo",
+                "NGplus didn't change this one; nothing to undo",
             )
         }));
         if items.is_empty() {
             items.push(PreviewItem::new(
                 ItemKind::Info,
                 "Nothing to undo",
-                "NewGame+ hasn't changed any settings on this PC",
+                "NGplus hasn't changed any settings on this PC",
             ));
         }
         Ok(Preview {

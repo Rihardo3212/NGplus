@@ -1,5 +1,5 @@
 name: Profile submission
-description: Share a NewGame+ profile others can use.
+description: Share a NGplus profile others can use.
 labels: ["profile", "triage"]
 body:
   - type: markdown

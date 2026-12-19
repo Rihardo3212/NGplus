@@ -155,7 +155,7 @@ fn preview_lines(preview: &Preview) -> Vec<String> {
         .collect()
 }
 
-/// The root of the backup drive, where setup can find NewGame+ after the
+/// The root of the backup drive, where setup can find NGplus after the
 /// reinstall; `None` when the backup is on the Windows drive.
 fn copy_target() -> Option<PathBuf> {
     let backup = with(|s| s.backup.clone())?;

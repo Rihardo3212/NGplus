@@ -95,8 +95,8 @@ pub fn run_streaming_idle(
 /// A Windows job object holding a child and everything it starts (winget's
 /// installers: msiexec, NSIS setups...), so stopping it stops them all.
 /// Without it, killing winget leaves the installer running and holding the
-/// output pipes, and NewGame+ would wait for them forever. Processes are not
-/// killed when NewGame+ just closes the handle (an installer may start the
+/// output pipes, and NGplus would wait for them forever. Processes are not
+/// killed when NGplus just closes the handle (an installer may start the
 /// installed app at the end, which must keep running).
 struct ProcessGroup {
     #[cfg(windows)]

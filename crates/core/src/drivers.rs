@@ -1,5 +1,5 @@
 //! Driver suggestions (PLAN.md 5.6): from the detected hardware to the right
-//! download pages in `data/drivers.toml`. NewGame+ opens the pages, and can
+//! download pages in `data/drivers.toml`. NGplus opens the pages, and can
 //! install a maker's driver app (NVIDIA app, Intel DSA) with winget after a
 //! preview. It never installs drivers itself.
 

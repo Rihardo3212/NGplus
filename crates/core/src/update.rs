@@ -16,8 +16,8 @@ use crate::error::{Error, Result};
 use crate::settings::Settings;
 
 /// `owner/name` of the GitHub repository.
-pub const REPO: &str = "Rihardo3212/newgame-plus";
-pub const RELEASES_PAGE: &str = "https://github.com/Rihardo3212/newgame-plus/releases";
+pub const REPO: &str = "Rihardo3212/NGplus";
+pub const RELEASES_PAGE: &str = "https://github.com/Rihardo3212/NGplus/releases";
 const EXE_ASSET: &str = "ngplus.exe";
 const SUM_ASSET: &str = "ngplus.exe.sha256";
 /// Checks at most this often unless asked.
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn parses_github_json() {
-        let json = r#"[{"tag_name":"v0.8.0","name":"NewGame+ v0.8.0","body":"x","prerelease":true,
+        let json = r#"[{"tag_name":"v0.8.0","name":"NGplus v0.8.0","body":"x","prerelease":true,
             "draft":false,"html_url":"https://example.invalid","assets":[
             {"name":"ngplus.exe","browser_download_url":"https://example.invalid/a","size":5,"extra":1}]}]"#;
         let list: Vec<Release> = serde_json::from_str(json).unwrap();

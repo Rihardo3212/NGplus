@@ -24,8 +24,8 @@ use ngplus_core::usb;
 #[command(
     name = "ngplus",
     version,
-    about = "NewGame+: fresh Windows, keep your progress.",
-    long_about = "NewGame+ backs up your apps, game saves, folders and settings before a Windows \
+    about = "NGplus: fresh Windows, keep your progress.",
+    long_about = "NGplus backs up your apps, game saves, folders and settings before a Windows \
                   reset and restores them after. Run without arguments to open the app."
 )]
 pub struct Args {
@@ -83,12 +83,12 @@ pub enum Command {
         #[arg(long)]
         talon: bool,
     },
-    /// Turn settings that NewGame+ changed back to how they were.
+    /// Turn settings that NGplus changed back to how they were.
     Undo {
         /// Setting IDs, comma separated. Or use --all.
         #[arg(value_delimiter = ',')]
         ids: Vec<String>,
-        /// Undo every setting NewGame+ changed.
+        /// Undo every setting NGplus changed.
         #[arg(long)]
         all: bool,
         #[arg(long)]
@@ -111,7 +111,7 @@ pub enum Command {
         yes: bool,
     },
     /// Run Talon, an outside debloater (download and unzip it from its page
-    /// first). A restore point is made first; NewGame+ can't undo Talon.
+    /// first). A restore point is made first; NGplus can't undo Talon.
     /// Windows Update settings, the wallpaper and browsers are left alone.
     Talon {
         /// Talon.exe. Default: the one picked in the app, or the newest in
@@ -156,7 +156,7 @@ pub enum Command {
         yes: bool,
     },
     /// Prepare a Windows setup USB: skip the Microsoft account and privacy
-    /// screens and open NewGame+ at the first sign-in.
+    /// screens and open NGplus at the first sign-in.
     Usb {
         /// The setup USB, e.g. E:. Found automatically if there is only one.
         #[arg(long)]
@@ -165,7 +165,7 @@ pub enum Command {
         /// Windows afterwards). Default: your current user name.
         #[arg(long)]
         account: Option<String>,
-        /// Take NewGame+'s files off the USB again.
+        /// Take NGplus's files off the USB again.
         #[arg(long)]
         remove: bool,
         #[arg(long)]
@@ -187,11 +187,11 @@ pub enum Command {
         #[arg(long)]
         account: Option<String>,
         /// A drive that survives the reinstall, e.g. D:, where setup finds
-        /// NewGame+ to put it on the new desktop. Default: the drive
+        /// NGplus to put it on the new desktop. Default: the drive
         /// ngplus.exe is on, unless that is the Windows drive.
         #[arg(long)]
         copy_to: Option<String>,
-        /// Take the answer file (and the copy of NewGame+) away again.
+        /// Take the answer file (and the copy of NGplus) away again.
         #[arg(long)]
         remove: bool,
         #[arg(long)]
@@ -220,7 +220,7 @@ pub enum Command {
         /// on or off.
         #[arg(long, value_parser = ["on", "off"])]
         weekly: Option<String>,
-        /// Internal: the weekly check. Opens NewGame+ on PC Health when
+        /// Internal: the weekly check. Opens NGplus on PC Health when
         /// something new shows up.
         #[arg(long, hide = true)]
         scheduled: bool,
@@ -258,7 +258,7 @@ pub enum ProfileAction {
     List,
     /// Use this profile from now on (by name).
     Use { name: String },
-    /// Copy a profile file into NewGame+ (never overwrites one).
+    /// Copy a profile file into NGplus (never overwrites one).
     Import { file: PathBuf },
     /// Save the active profile to a file to share it.
     Export { file: PathBuf },
@@ -341,7 +341,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
             };
             if !backup.exists() {
                 bail!(
-                    "{} is not a NewGame+ backup (no manifest.toml)",
+                    "{} is not a NGplus backup (no manifest.toml)",
                     backup.root().display()
                 );
             }
@@ -641,7 +641,7 @@ fn run_update(check_only: bool, reinstall: bool, yes: bool) -> anyhow::Result<Ex
         update::check(&mut settings, true)?
     };
     let Some(release) = found else {
-        println!("NewGame+ v{current} is the newest version.");
+        println!("NGplus v{current} is the newest version.");
         return Ok(ExitCode::SUCCESS);
     };
     println!("{} is available (you have v{current}).", release.tag_name);
@@ -679,7 +679,7 @@ fn run_update(check_only: bool, reinstall: bool, yes: bool) -> anyhow::Result<Ex
     println!("Checksum OK.");
     update::install(&exe)?;
     println!(
-        "Updated to {}. Start NewGame+ again to use it.",
+        "Updated to {}. Start NGplus again to use it.",
         release.tag_name
     );
     Ok(ExitCode::SUCCESS)

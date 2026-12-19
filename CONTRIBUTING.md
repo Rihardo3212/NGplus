@@ -1,6 +1,6 @@
-# Contributing to NewGame+
+# Contributing to NGplus
 
-Thanks for helping! NewGame+ changes real Windows systems, so safety comes first in every contribution.
+Thanks for helping! NGplus changes real Windows systems, so safety comes first in every contribution.
 
 ## Ways to help
 

@@ -1,6 +1,6 @@
 # Testing in Windows Sandbox
 
-NewGame+ changes Windows settings, removes apps and reinstalls software.
+NGplus changes Windows settings, removes apps and reinstalls software.
 Test those parts in a throwaway Windows, never on your main PC.
 [Windows Sandbox](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/)
 is the easiest option: it is built into Windows 11 Pro, and everything in it
@@ -18,7 +18,7 @@ is deleted when you close it.
 ```
 
 The sandbox starts, makes a drive **B:** for backups, installs winget
-(a few minutes; see `C:\NGplus\setup.log`) and opens NewGame+.
+(a few minutes; see `C:\NGplus\setup.log`) and opens NGplus.
 
 Options: `-NoWinget` skips the winget install, `-Clean` empties the backup
 folder first, `-Exe <path>` tests another build (for example a downloaded release).
@@ -66,7 +66,7 @@ sandbox has no launchers, but fake ones are enough:
    `.item` file and `LauncherInstalled.dat` entry are back in
    `C:\ProgramData\Epic`, and *Do these yourself* says to add
    `B:\SteamLibrary` in Steam.
-4. `ngplus launchers --undo` removes only what NewGame+ added.
+4. `ngplus launchers --undo` removes only what NGplus added.
 
 Game saves need Ludusavi from winget. If winget didn't install, use a
 profile with `[saves] enabled = false`: only the game folders step runs.
@@ -105,7 +105,7 @@ point and Undo all work in the sandbox too.
 2. Pick **Recommended**, then **Preview**. The first step is the restore
    point; Windows asks for admin permission once for the steps with a shield.
 3. Apply. Check that:
-   - a restore point named "NewGame+ before optimizing" exists
+   - a restore point named "NGplus before optimizing" exists
      (`Get-ComputerRestorePoint` in an admin PowerShell; the sandbox may not
      support System Restore, in which case the job stops there and nothing
      else changes, which is the expected behaviour),
@@ -150,11 +150,11 @@ here.
 5. **Cleanup**: the sizes match what's in `%TEMP%` (files older than a day)
    and the shader cache folders. After cleaning, the folders still exist.
 6. **Weekly check**: click **Turn on** (or `ngplus health --weekly on`).
-   `schtasks /Query /TN "NewGame+ weekly health check" /V /FO LIST` shows a
+   `schtasks /Query /TN "NGplus weekly health check" /V /FO LIST` shows a
    weekly task on Sundays, interactive only. Run it with
-   `schtasks /Run /TN "NewGame+ weekly health check"`: with nothing new it
+   `schtasks /Run /TN "NGplus weekly health check"`: with nothing new it
    only writes `%LOCALAPPDATA%\NewGamePlus\health-check.toml`; after adding
-   a Run entry it opens NewGame+ on PC Health, and running it again with the
+   a Run entry it opens NGplus on PC Health, and running it again with the
    same finding doesn't. **Turn off** removes the task.
 
 ### Settings: mouse and keyboard

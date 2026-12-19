@@ -337,7 +337,7 @@ pub struct RemovedApp {
     pub store_id: Option<String>,
 }
 
-/// Apps NewGame+ removed: `%LOCALAPPDATA%\NewGamePlus\apps-removed.toml`.
+/// Apps NGplus removed: `%LOCALAPPDATA%\NewGamePlus\apps-removed.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppsJournal {
     #[serde(default)]
@@ -487,7 +487,7 @@ impl Step for RemoveApps {
                 RemovePlan::Unknown(id) => PreviewItem::new(
                     ItemKind::Warning,
                     id,
-                    "not on NewGame+'s list of removable apps; skipped",
+                    "not on NGplus's list of removable apps; skipped",
                 ),
             })
             .collect();
@@ -656,7 +656,7 @@ impl Step for ReinstallApps {
             items.push(PreviewItem::new(
                 ItemKind::Info,
                 "Nothing to reinstall",
-                "NewGame+ hasn't removed any apps on this PC",
+                "NGplus hasn't removed any apps on this PC",
             ));
         }
         let n = plan.iter().filter(|r| r.store_id.is_some()).count();

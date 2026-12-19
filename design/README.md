@@ -1,6 +1,6 @@
-# NewGame+ design reference
+# NGplus design reference
 
-Mockups of the NewGame+ screens. Open any `.html` file in a browser. The sidebar links work, so you can click between screens.
+Mockups of the NGplus screens. Open any `.html` file in a browser. The sidebar links work, so you can click between screens.
 
 These are **visual targets for the Slint UI**, not code to ship. Match the layout, colors, spacing and wording in `crates/app/ui/*.slint`.
 

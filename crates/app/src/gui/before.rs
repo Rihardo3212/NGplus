@@ -1275,7 +1275,7 @@ fn show_preview(ui: &AppWindow) {
         }
         let mut finish = FinishBackup::new(backup, s.profile.clone());
         out.push(section(
-            "NewGame+ itself",
+            "NGplus itself",
             &finish.preview().map_err(|e| e.to_string()),
         ));
         out
@@ -1315,7 +1315,7 @@ fn check_drive(ui: &AppWindow) {
             step.set_backup(backup.clone());
             needs.extend(step.space_needed().into_iter().map(|n| (1, n)));
         }
-        // The NewGame+ copy goes there too.
+        // The NGplus copy goes there too.
         let finish = FinishBackup::new(backup.clone(), profile);
         needs.extend(finish.space_needed().into_iter().map(|n| (2, n)));
         let mut items: Vec<PreviewItem> = job::space_problems(&needs, ngplus_core::os::free_space)

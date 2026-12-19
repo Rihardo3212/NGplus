@@ -76,7 +76,7 @@ export component SettingsScreen inherits VerticalLayout {
     PageHeader {
         eyebrow: @tr("SETTINGS");
         title: @tr("Settings and about");
-        subtitle: @tr("Updates, profiles, and the projects NewGame+ is built on.");
+        subtitle: @tr("Updates, profiles, and the projects NGplus is built on.");
         stages: [];
         stage: 0;
     }
@@ -101,7 +101,7 @@ export component SettingsScreen inherits VerticalLayout {
                     }
 
                     Row {
-                        title: @tr("You have NewGame+ {}", root.version);
+                        title: @tr("You have NGplus {}", root.version);
                         // While downloading, show the same progress as the Home banner.
                         text: AppState.update-status != "" ? AppState.update-status : SettingsState.update-status;
                         HorizontalLayout {
@@ -239,7 +239,7 @@ export component SettingsScreen inherits VerticalLayout {
                         SecondaryButton {
                             text: @tr("Community profiles");
                             clicked => {
-                                SettingsState.open("https://github.com/Rihardo3212/newgame-plus/tree/main/profiles/community");
+                                SettingsState.open("https://github.com/Rihardo3212/NGplus/tree/main/profiles/community");
                             }
                         }
                     }
@@ -260,7 +260,7 @@ export component SettingsScreen inherits VerticalLayout {
                     padding: Theme.card-padding;
                     spacing: 12px;
                     CardTitle {
-                        text: @tr("About NewGame+");
+                        text: @tr("About NGplus");
                     }
 
                     Text {
@@ -275,21 +275,21 @@ export component SettingsScreen inherits VerticalLayout {
                         LinkButton {
                             text: @tr("Source code");
                             clicked => {
-                                SettingsState.open("https://github.com/Rihardo3212/newgame-plus");
+                                SettingsState.open("https://github.com/Rihardo3212/NGplus");
                             }
                         }
 
                         LinkButton {
                             text: @tr("Releases");
                             clicked => {
-                                SettingsState.open("https://github.com/Rihardo3212/newgame-plus/releases");
+                                SettingsState.open("https://github.com/Rihardo3212/NGplus/releases");
                             }
                         }
 
                         LinkButton {
                             text: @tr("Report a problem");
                             clicked => {
-                                SettingsState.open("https://github.com/Rihardo3212/newgame-plus/issues");
+                                SettingsState.open("https://github.com/Rihardo3212/NGplus/issues");
                             }
                         }
 

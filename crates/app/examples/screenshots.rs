@@ -6,7 +6,7 @@
 //! ```
 //!
 //! The default output folder is `docs/screenshots`, and the default window
-//! size 1200×820. Pass `1024x768` to check the smallest screen NewGame+
+//! size 1200×820. Pass `1024x768` to check the smallest screen NGplus
 //! supports.
 
 use std::path::PathBuf;

@@ -58,26 +58,26 @@ The command line does the same:
 
 ## Test Talon
 
-Talon changes a lot and NewGame+ can't undo it, so test it only in the VM.
+Talon changes a lot and NGplus can't undo it, so test it only in the VM.
 
 1. In the VM, get Talon's zip from <https://raventechnologiesgroup.com/talon>
    and unzip all of it into `Downloads` (keep the `presets` folder next to
    `Talon.exe`). The free edition is offered as a one-line install script
    (`irm ... | iex`); **don't run it**: it adds a Windows Security exclusion
    for its folder. Use the zip it downloads, and check its SHA-256 against
-   the one in the script. If Windows Security quarantines Talon, NewGame+
+   the one in the script. If Windows Security quarantines Talon, NGplus
    must say that Windows Security blocked it, and not change anything; don't
    add an exclusion.
 2. Open **Debloat & Optimize**. The Talon card must show "Talon
    <version> · ...\Talon.exe". Leave the options as they are (look
    changes off, Xbox app and Game Bar kept, Edge kept).
-3. **Preview Talon**: the preview starts with "Outside tool: NewGame+ can't
+3. **Preview Talon**: the preview starts with "Outside tool: NGplus can't
    undo it", lists the restore point, and says Windows Update settings are
    left alone. **Run Talon now**: one admin prompt. The progress line and the
    job log show Talon's own messages ("Talon: ..."). It took about 3 minutes
    in the VM (2026.9.26.18); the preview allows for 10 to 30.
 4. Check that:
-   - a restore point "NewGame+ before optimizing" is there
+   - a restore point "NGplus before optimizing" is there
      (`Get-ComputerRestorePoint`),
    - OneDrive is gone, the Xbox app (`Get-AppxPackage *GamingApp*`) and
      Game Bar (`Get-AppxPackage *XboxGamingOverlay*`) are still there, and
@@ -131,7 +131,7 @@ second DVD drive:
      page and no privacy ("Express settings") page; setup signs in to the
      local account from the ISO (`tester` by default, `-Account` changes it)
      without a password,
-   - `NewGame+.exe` is on the desktop and NewGame+ opens on **After reset**
+   - `NGplus.exe` is on the desktop and NGplus opens on **After reset**
      right after the first sign-in,
    - it opens only once (not again after a restart).
 
@@ -147,7 +147,7 @@ second DVD drive:
 ## Test Reinstall from an ISO
 
 This is the route where Windows setup runs from a mounted ISO *inside*
-Windows (the "From an ISO" card on **Ready to reset**). NewGame+ puts the
+Windows (the "From an ISO" card on **Ready to reset**). NGplus puts the
 answer file in `C:\Windows\Panther\Unattend\Unattend.xml`, copies itself
 to the backup drive and starts `setup.exe /Unattend:` with that file.
 Run it inside the VM only; never on your own PC.
@@ -186,7 +186,7 @@ to keep" page.
    which partition to pick in setup (e.g. "Disk 0 Partition 3", the one
    `C:` is on). Nothing is written yet
    (`Test-Path C:\Windows\Panther\Unattend` is `False`).
-4. **Start setup**: Windows asks for admin permission twice (NewGame+,
+4. **Start setup**: Windows asks for admin permission twice (NGplus,
    then setup.exe), then setup
    opens. Optional first: close setup, check **Remove the answer file**
    takes the file and `D:\NewGamePlus-setup` away again, then start over.
@@ -205,12 +205,12 @@ to keep" page.
      page and no privacy ("Express settings") page, offline as well as
      online,
    - Windows signs in to `tester` by itself without a password, only once,
-   - `NewGame+.exe` is on the desktop and NewGame+ opens on **After
+   - `NGplus.exe` is on the desktop and NGplus opens on **After
      reset**,
    - `C:\Windows.old\Users` holds the old user folders (the old Windows
      itself isn't kept), folders in the root of `C:` stayed where they
      were, and `D:` still has the backup,
-   - `C:\ProgramData\NewGamePlus-setup` is gone (also when NewGame+ was run
+   - `C:\ProgramData\NewGamePlus-setup` is gone (also when NGplus was run
      from `C:`, so there was no copy to move).
 
    If OOBE still asks for an account, look in
@@ -218,7 +218,7 @@ to keep" page.
    `C:\Windows\Panther\setupact.log` for `CmdLine` (it must list
    `/Unattend:`), `UnattendFindAnswerFile` and `UnattendSearchExplicitPath`,
    and check whether the new `C:\Windows\Panther\unattend.xml` is
-   NewGame+'s. These logs keep older installs' lines at the top, so look at
+   NGplus's. These logs keep older installs' lines at the top, so look at
    the last matches. "SetupHost: Automation information not found" shows up
    even when the answer file was used.
 8. **Remove the old Windows.** On **After reset** the choice shows up last,

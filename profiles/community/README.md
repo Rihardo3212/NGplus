@@ -1,13 +1,13 @@
 # Community profiles
 
-Profiles made by NewGame+ users. A profile says which apps to add, which
+Profiles made by NGplus users. A profile says which apps to add, which
 folders to back up, which settings to turn on and which Debloat & Optimize
 preset to use. See [`../default.toml`](../default.toml) for every option.
 
 ## Use one
 
 1. Download the `.toml` file.
-2. In NewGame+, open **Settings and about** → **Import…** and pick it, then
+2. In NGplus, open **Settings and about** → **Import…** and pick it, then
    click **Use**. Or on the command line:
 
    ```powershell
@@ -24,7 +24,7 @@ Everything still shows a preview first. Nothing runs until you start it.
 
 ## Share yours
 
-1. In NewGame+, **Settings and about** → **Export…** (or
+1. In NGplus, **Settings and about** → **Export…** (or
    `ngplus profile export myprofile.toml`).
 2. Check it:
 
@@ -42,7 +42,7 @@ Rules for profiles in this folder:
   own user name or drive letters.
 - Apps in `extra` are winget IDs that `winget show --id <id> -e` finds, from
   the app's real publisher.
-- Only settings and optimizations NewGame+ already has. New tweaks go into
+- Only settings and optimizations NGplus already has. New tweaks go into
   `data/tweaks.toml` with their own review (see PLAN.md 5.5); a profile can't
   add one.
 - Nothing personal: no names, emails or license keys.

@@ -1,11 +1,28 @@
 # Changelog
 
-All notable changes to NewGame+ are listed here.
+All notable changes to NGplus (called NewGame+ before 0.20.0) are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
+
+## [0.20.0] - 2026-12-19
+
+### Changed
+- **NewGame+ is now called NGplus.** The window, messages, the scheduled
+  task ("NGplus weekly health check"), answer files and the exe that
+  Prepare USB and Reinstall from an ISO put on the desktop (`NGplus.exe`)
+  use the new name. The GitHub repository moved to
+  [Rihardo3212/NGplus](https://github.com/Rihardo3212/NGplus); the old
+  address redirects, so older versions still find updates.
+- Nothing on disk moves: backups stay in `NewGamePlus` on the backup drive,
+  and settings, logs and undo records stay in
+  `%LOCALAPPDATA%\NewGamePlus`.
+- Things the old name made are still recognised: turning the weekly check
+  on replaces the "NewGame+ weekly health check" task, turning it off
+  removes either, and *Remove from USB* / *Remove the answer file* undo
+  sticks and answer files prepared by NewGame+.
 
 ## [0.19.1] - 2026-12-18
 
@@ -735,38 +752,39 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/newgame-plus/compare/v0.19.1...HEAD
-[0.19.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.19.0...v0.19.1
-[0.19.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.1...v0.19.0
-[0.18.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.18.0...v0.18.1
-[0.18.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.17.0...v0.18.0
-[0.17.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.16.0...v0.17.0
-[0.16.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.15.0...v0.16.0
-[0.15.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.1...v0.15.0
-[0.14.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.14.0...v0.14.1
-[0.14.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.9...v0.14.0
-[0.13.9]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.8...v0.13.9
-[0.13.8]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.7...v0.13.8
-[0.13.7]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.6...v0.13.7
-[0.13.6]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.5...v0.13.6
-[0.13.5]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.4...v0.13.5
-[0.13.4]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.3...v0.13.4
-[0.13.3]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.2...v0.13.3
-[0.13.2]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.1...v0.13.2
-[0.13.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.13.0...v0.13.1
-[0.13.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.12.1...v0.13.0
-[0.12.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.12.0...v0.12.1
-[0.12.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.11.2...v0.12.0
-[0.11.2]: https://github.com/Rihardo3212/newgame-plus/compare/v0.11.1...v0.11.2
-[0.11.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.11.0...v0.11.1
-[0.11.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.10.0...v0.11.0
-[0.10.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.9.0...v0.10.0
-[0.9.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.8.1...v0.9.0
-[0.8.1]: https://github.com/Rihardo3212/newgame-plus/compare/v0.8.0...v0.8.1
-[0.8.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.7.0...v0.8.0
-[0.7.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/Rihardo3212/newgame-plus/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/Rihardo3212/newgame-plus/releases/tag/v0.2.0
+[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/Rihardo3212/NGplus/compare/v0.19.1...v0.20.0
+[0.19.1]: https://github.com/Rihardo3212/NGplus/compare/v0.19.0...v0.19.1
+[0.19.0]: https://github.com/Rihardo3212/NGplus/compare/v0.18.1...v0.19.0
+[0.18.1]: https://github.com/Rihardo3212/NGplus/compare/v0.18.0...v0.18.1
+[0.18.0]: https://github.com/Rihardo3212/NGplus/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/Rihardo3212/NGplus/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/Rihardo3212/NGplus/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/Rihardo3212/NGplus/compare/v0.14.1...v0.15.0
+[0.14.1]: https://github.com/Rihardo3212/NGplus/compare/v0.14.0...v0.14.1
+[0.14.0]: https://github.com/Rihardo3212/NGplus/compare/v0.13.9...v0.14.0
+[0.13.9]: https://github.com/Rihardo3212/NGplus/compare/v0.13.8...v0.13.9
+[0.13.8]: https://github.com/Rihardo3212/NGplus/compare/v0.13.7...v0.13.8
+[0.13.7]: https://github.com/Rihardo3212/NGplus/compare/v0.13.6...v0.13.7
+[0.13.6]: https://github.com/Rihardo3212/NGplus/compare/v0.13.5...v0.13.6
+[0.13.5]: https://github.com/Rihardo3212/NGplus/compare/v0.13.4...v0.13.5
+[0.13.4]: https://github.com/Rihardo3212/NGplus/compare/v0.13.3...v0.13.4
+[0.13.3]: https://github.com/Rihardo3212/NGplus/compare/v0.13.2...v0.13.3
+[0.13.2]: https://github.com/Rihardo3212/NGplus/compare/v0.13.1...v0.13.2
+[0.13.1]: https://github.com/Rihardo3212/NGplus/compare/v0.13.0...v0.13.1
+[0.13.0]: https://github.com/Rihardo3212/NGplus/compare/v0.12.1...v0.13.0
+[0.12.1]: https://github.com/Rihardo3212/NGplus/compare/v0.12.0...v0.12.1
+[0.12.0]: https://github.com/Rihardo3212/NGplus/compare/v0.11.2...v0.12.0
+[0.11.2]: https://github.com/Rihardo3212/NGplus/compare/v0.11.1...v0.11.2
+[0.11.1]: https://github.com/Rihardo3212/NGplus/compare/v0.11.0...v0.11.1
+[0.11.0]: https://github.com/Rihardo3212/NGplus/compare/v0.10.0...v0.11.0
+[0.10.0]: https://github.com/Rihardo3212/NGplus/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/Rihardo3212/NGplus/compare/v0.8.1...v0.9.0
+[0.8.1]: https://github.com/Rihardo3212/NGplus/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/Rihardo3212/NGplus/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/Rihardo3212/NGplus/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/Rihardo3212/NGplus/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/Rihardo3212/NGplus/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/Rihardo3212/NGplus/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/Rihardo3212/NGplus/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/Rihardo3212/NGplus/releases/tag/v0.2.0

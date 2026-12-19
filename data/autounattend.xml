@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Made by NewGame+ (https://github.com/Rihardo3212/newgame-plus).
+  Made by NGplus (https://github.com/Rihardo3212/NGplus).
 
   Windows setup reads this file from the root of the USB stick (Prepare USB)
   or, when setup is started from a mounted ISO inside Windows, from
-  %WINDIR%\Panther\Unattend\Unattend.xml, which NewGame+ passes to it with
+  %WINDIR%\Panther\Unattend\Unattend.xml, which NGplus passes to it with
   setup.exe /Unattend:<path> (Reinstall from an ISO). It:
   - skips the license, PC maker, Microsoft account, account and privacy
     ("Express settings") screens. You still choose the language, the
@@ -12,12 +12,12 @@
   - makes the local account named below, with no password, and signs in to
     it once by itself (AutoLogon, LogonCount 1). Add a password afterwards in
     Settings > Accounts > Sign-in options;
-  - copies NewGame+ from NewGamePlus-setup\ (on the stick, or on the backup
+  - copies NGplus from NewGamePlus-setup\ (on the stick, or on the backup
     drive for an ISO) to your own desktop (so it can update itself) and
     opens it at the first sign-in, on After reset.
   No password is stored here; the account name is the only thing you typed.
   Delete this file (or use "Remove from USB" / "Remove the answer file" in
-  NewGame+) to install Windows the normal way.
+  NGplus) to install Windows the normal way.
 
   Settings (Unattended Windows Setup Reference, learn.microsoft.com):
   Microsoft-Windows-Setup/UserData/AcceptEula (windowsPE). Setup only keeps
@@ -58,8 +58,8 @@
       <RunSynchronous>
         <RunSynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <Description>Copy NewGame+ from the USB stick (the user folder does not exist yet)</Description>
-          <Path>cmd.exe /c mkdir "%ProgramData%\NewGamePlus-setup" &amp; for %d in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %d:\NewGamePlus-setup\ngplus.exe copy /y %d:\NewGamePlus-setup\ngplus.exe "%ProgramData%\NewGamePlus-setup\NewGame+.exe"</Path>
+          <Description>Copy NGplus from the USB stick (the user folder does not exist yet)</Description>
+          <Path>cmd.exe /c mkdir "%ProgramData%\NewGamePlus-setup" &amp; for %d in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %d:\NewGamePlus-setup\ngplus.exe copy /y %d:\NewGamePlus-setup\ngplus.exe "%ProgramData%\NewGamePlus-setup\NGplus.exe"</Path>
         </RunSynchronousCommand>
         <RunSynchronousCommand wcm:action="add">
           <Order>2</Order>
@@ -103,8 +103,8 @@
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <Description>Move NewGame+ to the desktop of the new account</Description>
-          <CommandLine>cmd.exe /c if exist "%ProgramData%\NewGamePlus-setup\NewGame+.exe" move /y "%ProgramData%\NewGamePlus-setup\NewGame+.exe" "%USERPROFILE%\Desktop\NewGame+.exe"</CommandLine>
+          <Description>Move NGplus to the desktop of the new account</Description>
+          <CommandLine>cmd.exe /c if exist "%ProgramData%\NewGamePlus-setup\NGplus.exe" move /y "%ProgramData%\NewGamePlus-setup\NGplus.exe" "%USERPROFILE%\Desktop\NGplus.exe"</CommandLine>
         </SynchronousCommand>
         <SynchronousCommand wcm:action="add">
           <Order>2</Order>
@@ -113,8 +113,8 @@
         </SynchronousCommand>
         <SynchronousCommand wcm:action="add">
           <Order>3</Order>
-          <Description>Open NewGame+ on After reset once the desktop shows</Description>
-          <CommandLine>cmd.exe /c if exist "%USERPROFILE%\Desktop\NewGame+.exe" reg add HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /v NewGamePlus /t REG_SZ /d "cmd.exe /c start \"\" \"%USERPROFILE%\Desktop\NewGame+.exe\" --open after-reset" /f</CommandLine>
+          <Description>Open NGplus on After reset once the desktop shows</Description>
+          <CommandLine>cmd.exe /c if exist "%USERPROFILE%\Desktop\NGplus.exe" reg add HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /v NewGamePlus /t REG_SZ /d "cmd.exe /c start \"\" \"%USERPROFILE%\Desktop\NGplus.exe\" --open after-reset" /f</CommandLine>
         </SynchronousCommand>
         <SynchronousCommand wcm:action="add">
           <Order>4</Order>

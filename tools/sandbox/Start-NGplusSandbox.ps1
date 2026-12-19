@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Opens Windows Sandbox with NewGame+ ready to test.
+    Opens Windows Sandbox with NGplus ready to test.
 
 .DESCRIPTION
     Windows Sandbox is a throwaway copy of Windows: everything in it is gone
-    when you close it. That makes it a safe place to try NewGame+.
+    when you close it. That makes it a safe place to try NGplus.
 
     The script maps two folders into the sandbox:
       C:\NGplus\app     ngplus.exe and the profiles (read-only)

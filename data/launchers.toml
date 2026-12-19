@@ -1,5 +1,5 @@
 # Game launchers. After a reset, games on other drives are still there, but
-# the launchers don't know about them. NewGame+ remembers where they are and
+# the launchers don't know about them. NGplus remembers where they are and
 # shows each launcher's own way to find them again, so nothing has to be
 # downloaded twice. Epic games are re-linked automatically (see launchers.rs).
 #

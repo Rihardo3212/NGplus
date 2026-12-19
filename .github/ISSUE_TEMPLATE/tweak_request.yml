@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Every tweak in NewGame+ must be **reversible**, **verified** and **safe**.
+        Every tweak in NGplus must be **reversible**, **verified** and **safe**.
         Tweaks that disable Windows Update, Defender, UAC, the page file or CPU security mitigations,
         mass-disable services, or remove the Microsoft Store / App Installer will not be added.
 

@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::job::{ItemKind, Preview, PreviewItem, Step, StepContext, StepReport};
 use crate::process;
 
-pub const DESCRIPTION: &str = "NewGame+ before optimizing";
+pub const DESCRIPTION: &str = "NGplus before optimizing";
 
 /// What [`create`] did.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

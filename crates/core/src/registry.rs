@@ -45,7 +45,7 @@ impl fmt::Display for Hive {
     }
 }
 
-/// A registry value. NewGame+ writes `Dword` and `String`; the other two
+/// A registry value. NGplus writes `Dword` and `String`; the other two
 /// keep a value that was already there exactly as it was, so an undo puts
 /// back the same type (in a journal: `{ expand = "..." }` or
 /// `{ reg_type = 3, hex = "..." }`).

@@ -11,7 +11,7 @@
 //! without one.
 //!
 //! The folder belongs to TrustedInstaller and holds the old system, so
-//! NewGame+ doesn't delete it file by file: it runs Windows' own Disk Cleanup
+//! NGplus doesn't delete it file by file: it runs Windows' own Disk Cleanup
 //! handler for "Previous Windows installation(s)" (`cleanmgr /sagerun`, with
 //! only that handler ticked under its own `StateFlags` number, removed again
 //! afterwards). It runs last in the job, and only if every step before it
@@ -30,7 +30,7 @@ use crate::registry::{Hive, RegData, Registry};
 /// Disk Cleanup's handler for previous Windows installations.
 pub const HANDLER: &str =
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\Previous Installations";
-/// NewGame+'s `cleanmgr /sagerun:n` number. Disk Cleanup runs every handler
+/// NGplus's `cleanmgr /sagerun:n` number. Disk Cleanup runs every handler
 /// that has a `StateFlags<n>` value of 2; only [`HANDLER`] gets this one.
 pub const SAGE_NUMBER: u32 = 6578;
 /// Where to do it by hand if Disk Cleanup can't.
@@ -69,7 +69,7 @@ pub fn measure(path: &Path, budget: Duration) -> (u64, bool) {
 }
 
 /// With admin rights: ticks only the "Previous Installations" handler under
-/// NewGame+'s number, runs Disk Cleanup with `run`, unticks it again, and
+/// NGplus's number, runs Disk Cleanup with `run`, unticks it again, and
 /// checks that `old` is gone.
 pub fn remove(
     reg: &mut dyn Registry,
@@ -100,7 +100,7 @@ pub fn remove(
     Ok(format!("removed {}", old.display()))
 }
 
-/// Runs Disk Cleanup with NewGame+'s handler selection and waits for it.
+/// Runs Disk Cleanup with NGplus's handler selection and waits for it.
 pub fn run_cleanmgr() -> Result<()> {
     let mut cmd = crate::process::command("cleanmgr.exe");
     cmd.arg(format!("/sagerun:{SAGE_NUMBER}"));

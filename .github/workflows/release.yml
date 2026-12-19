@@ -82,5 +82,5 @@ jobs:
             gh release upload $env:TAG dist/ngplus.exe dist/ngplus.exe.sha256 dist/profiles.zip --clobber
           } else {
             gh release create $env:TAG dist/ngplus.exe dist/ngplus.exe.sha256 dist/profiles.zip `
-              --title "NewGame+ $env:TAG" --notes-file dist/notes.md @pre
+              --title "NGplus $env:TAG" --notes-file dist/notes.md @pre
           }

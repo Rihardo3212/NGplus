@@ -108,7 +108,7 @@ impl Step for FinishBackup {
 
     fn preview(&mut self) -> Result<Preview> {
         Ok(Preview {
-            summary: "Copy NewGame+ into the backup".into(),
+            summary: "Copy NGplus into the backup".into(),
             items: vec![
                 PreviewItem::new(
                     ItemKind::Add,

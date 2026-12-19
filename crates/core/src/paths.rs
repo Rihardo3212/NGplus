@@ -1,4 +1,4 @@
-//! Well-known locations used by NewGame+, and `%VAR%` expansion.
+//! Well-known locations used by NGplus, and `%VAR%` expansion.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

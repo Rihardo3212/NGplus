@@ -1,6 +1,6 @@
 # Security policy
 
-NewGame+ changes system settings, runs installers and can relaunch itself as administrator, so security reports are taken seriously.
+NGplus changes system settings, runs installers and can relaunch itself as administrator, so security reports are taken seriously.
 
 ## Supported versions
 
@@ -12,13 +12,13 @@ Please **do not open a public issue** for security problems.
 
 Report it privately through GitHub instead:
 **Security → Report a vulnerability** on this repository
-([direct link](https://github.com/Rihardo3212/newgame-plus/security/advisories/new)).
+([direct link](https://github.com/Rihardo3212/NGplus/security/advisories/new)).
 
 Please include:
 
 - what the problem is and what an attacker could do with it,
 - steps to reproduce, and
-- the NewGame+ version and Windows build.
+- the NGplus version and Windows build.
 
 You should get a first reply within a week. Once a fix is released, the advisory will be published with credit to you, unless you prefer to stay anonymous.
 

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="NewGamePlus.ngplus" version="0.1.0.0" processorArchitecture="*"/>
-  <description>NewGame+</description>
+  <description>NGplus</description>
   <!-- Runs as the normal user: winget and game saves belong to the user.
        Steps that need admin relaunch the exe elevated (PLAN.md 5.8). -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">

@@ -136,7 +136,7 @@ impl MountedIso {
     pub fn describe(&self) -> String {
         match self.build {
             Some(b) if b >= 22000 => format!("Windows 11 · build {b}"),
-            Some(b) => format!("Windows 10 or older · build {b} (NewGame+ needs Windows 11)"),
+            Some(b) => format!("Windows 10 or older · build {b} (NGplus needs Windows 11)"),
             None => "Windows setup (version unknown)".into(),
         }
     }

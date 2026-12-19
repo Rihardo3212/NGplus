@@ -19,7 +19,7 @@ export component AppWindow inherits Window {
     in-out property <Screen> current-screen: Screen.home;
     // The narrowest the shown screen can get, and the width it has. Tests
     // check that the first fits in the second at 1024×768, the smallest
-    // screen NewGame+ supports.
+    // screen NGplus supports.
     out property <length> page-min-width: page.min-width;
     out property <length> page-width: page.width;
 
@@ -37,7 +37,7 @@ export component AppWindow inherits Window {
         Theme.window-width = self.width;
     }
 
-    title: "NewGame+";
+    title: "NGplus";
     icon: @image-url("../../../assets/logo.svg");
     preferred-width: 1240px;
     preferred-height: 860px;

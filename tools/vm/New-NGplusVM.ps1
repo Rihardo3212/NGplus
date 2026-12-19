@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Creates a Hyper-V virtual machine for testing NewGame+ on a normal
+    Creates a Hyper-V virtual machine for testing NGplus on a normal
     Windows 11 install.
 
 .DESCRIPTION
@@ -92,7 +92,7 @@ Done. Next:
      to boot from the ISO. Install Windows 11 as usual.
   2. When the desktop shows, make a checkpoint (Action > Checkpoint) named
      'fresh'. Reverting to it gives a clean Windows again in seconds.
-  3. Get NewGame+ into the VM: download it from the Releases page inside the
+  3. Get NGplus into the VM: download it from the Releases page inside the
      VM, or copy and paste ngplus.exe in an Enhanced session.
   4. Follow tools\vm\README.md.
 

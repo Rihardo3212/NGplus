@@ -1,5 +1,5 @@
 # Runs inside Windows Sandbox when it starts (see Start-NGplusSandbox.ps1).
-# Makes drive B: for the backup, installs winget, and opens NewGame+.
+# Makes drive B: for the backup, installs winget, and opens NGplus.
 param([switch]$NoWinget)
 
 $log = 'C:\NGplus\setup.log'

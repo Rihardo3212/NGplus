@@ -221,7 +221,7 @@ fn set_readonly(path: &Path, on: bool) {
 }
 
 /// Restores `from` over an existing `to` while keeping the existing file as
-/// `… (before NewGame+)`: the backup copy is written next to it first, so
+/// `… (before NGplus)`: the backup copy is written next to it first, so
 /// the user's file is only renamed once its replacement is ready. Returns
 /// the name the existing file got.
 fn replace_keeping(from: &Path, to: &Path, modified: Option<SystemTime>) -> Result<PathBuf> {
@@ -245,7 +245,7 @@ fn replace_keeping(from: &Path, to: &Path, modified: Option<SystemTime>) -> Resu
     Ok(aside)
 }
 
-/// Removes a temp file NewGame+ made itself (never a user file).
+/// Removes a temp file NGplus made itself (never a user file).
 fn remove_temp(temp: &Path) -> std::io::Result<()> {
     set_readonly(temp, false);
     std::fs::remove_file(temp)
@@ -556,11 +556,11 @@ pub enum Conflict {
     /// Leave the existing file alone (default).
     #[default]
     Skip,
-    /// Rename the existing file to `name (before NewGame+).ext`, then copy.
+    /// Rename the existing file to `name (before NGplus).ext`, then copy.
     KeepBoth,
 }
 
-/// `report.pdf` → `report (before NewGame+).pdf`, unique in its folder.
+/// `report.pdf` → `report (before NGplus).pdf`, unique in its folder.
 pub fn keep_name(path: &Path) -> PathBuf {
     let stem = path
         .file_stem()
@@ -573,9 +573,9 @@ pub fn keep_name(path: &Path) -> PathBuf {
     let mut n = 1;
     loop {
         let suffix = if n == 1 {
-            " (before NewGame+)".to_string()
+            " (before NGplus)".to_string()
         } else {
-            format!(" (before NewGame+ {n})")
+            format!(" (before NGplus {n})")
         };
         let candidate = path.with_file_name(format!("{stem}{suffix}{ext}"));
         if !candidate.exists() {
@@ -700,7 +700,7 @@ impl Step for FoldersRestore {
                     Conflict::KeepBoth => PreviewItem::new(
                         ItemKind::Change,
                         format!("{}: {} {}", folder.name, plural(plan.differ.len(), "file"), if plan.differ.len() == 1 { "differs" } else { "differ" }),
-                        "the files on this PC are renamed to \"… (before NewGame+)\", then the backup copies are restored",
+                        "the files on this PC are renamed to \"… (before NGplus)\", then the backup copies are restored",
                     ),
                 });
             }
@@ -756,7 +756,7 @@ impl Step for FoldersRestore {
         ));
         if kept_aside > 0 {
             report.warnings.push(format!(
-                "{} on this PC {} kept with \"(before NewGame+)\" in the name",
+                "{} on this PC {} kept with \"(before NGplus)\" in the name",
                 plural(kept_aside, "file"),
                 if kept_aside == 1 { "was" } else { "were" }
             ));
@@ -820,12 +820,12 @@ mod tests {
         let f = dir.path().join("report.pdf");
         assert_eq!(
             keep_name(&f).file_name().unwrap(),
-            "report (before NewGame+).pdf"
+            "report (before NGplus).pdf"
         );
-        write(&dir.path().join("report (before NewGame+).pdf"), "x");
+        write(&dir.path().join("report (before NGplus).pdf"), "x");
         assert_eq!(
             keep_name(&f).file_name().unwrap(),
-            "report (before NewGame+ 2).pdf"
+            "report (before NGplus 2).pdf"
         );
     }
 
@@ -887,7 +887,7 @@ mod tests {
         ctx_run(&mut keep);
         assert_eq!(fs::read_to_string(src.join("notes.txt")).unwrap(), "hello");
         assert_eq!(
-            fs::read_to_string(src.join("notes (before NewGame+).txt")).unwrap(),
+            fs::read_to_string(src.join("notes (before NGplus).txt")).unwrap(),
             "changed here",
             "the user's version is kept"
         );

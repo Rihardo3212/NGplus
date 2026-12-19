@@ -87,7 +87,7 @@ impl StartupItem {
     }
 
     /// Registry entries can be turned off (and back on); shortcuts in a
-    /// Startup folder are the user's files, so NewGame+ only opens the folder.
+    /// Startup folder are the user's files, so NGplus only opens the folder.
     pub fn can_disable(&self) -> bool {
         run_key(&self.location).is_some()
     }
@@ -459,7 +459,7 @@ pub fn drift(base: &Snapshot, now: &Snapshot) -> Drift {
     }
 }
 
-/// Apps NewGame+ removed that are installed again (usually by Windows Update).
+/// Apps NGplus removed that are installed again (usually by Windows Update).
 pub fn apps_back(
     now: &Snapshot,
     journal: &crate::debloat::AppsJournal,
@@ -472,7 +472,7 @@ pub fn apps_back(
         .collect()
 }
 
-/// Optimizations NewGame+ applied that are off again.
+/// Optimizations NGplus applied that are off again.
 pub fn tweaks_reset(
     host: &crate::host::Host,
     journal: &crate::tweaks::Journal,

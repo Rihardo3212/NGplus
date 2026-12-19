@@ -320,7 +320,7 @@ fn weekly_status() -> (bool, String) {
     if !schedule::is_enabled() {
         return (
             false,
-            "Off. Turn it on and NewGame+ checks every Sunday, opening only when something new shows up."
+            "Off. Turn it on and NGplus checks every Sunday, opening only when something new shows up."
                 .into(),
         );
     }

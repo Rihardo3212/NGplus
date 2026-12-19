@@ -1,8 +1,8 @@
-# NewGame+ — Project Plan
+# NGplus — Project Plan
 
 > Fresh Windows, keep your progress.
 
-**NewGame+** (`newgame-plus` repo, `ngplus.exe`) is a free, open-source Windows tool that makes reinstalling Windows painless. Before you reset, it backs up your apps list, game saves, chosen folders and Windows settings to another drive. After the fresh install, one click brings everything back, then **debloats and optimizes** the fresh Windows (with presets and full undo). It also has a **PC Health** tab that shows what has crept into your system since the last fresh install, so you can stay "fresh" longer.
+**NGplus** (`NGplus` repo, `ngplus.exe`) is a free, open-source Windows tool that makes reinstalling Windows painless. Before you reset, it backs up your apps list, game saves, chosen folders and Windows settings to another drive. After the fresh install, one click brings everything back, then **debloats and optimizes** the fresh Windows (with presets and full undo). It also has a **PC Health** tab that shows what has crept into your system since the last fresh install, so you can stay "fresh" longer.
 
 - **Language:** Rust (edition 2024)
 - **UI:** Slint
@@ -25,7 +25,7 @@
 ### Non-goals (for now)
 - Not a full disk-image backup tool (like Macrium or Windows Backup).
 - Does not reinstall Windows itself. (A helper for `autounattend.xml` may come later.)
-- Does **not** trim or modify Windows ISOs. That's risky and already well covered by Chris Titus Tech's WinUtil (Win11 Creator). NewGame+ debloats **after** install instead, so every change is visible and reversible, and it also works for "Reset this PC". The README can mention that a WinUtil ISO + NewGame+ work fine together.
+- Does **not** trim or modify Windows ISOs. That's risky and already well covered by Chris Titus Tech's WinUtil (Win11 Creator). NGplus debloats **after** install instead, so every change is visible and reversible, and it also works for "Reset this PC". The README can mention that a WinUtil ISO + NGplus work fine together.
 - No cloud sync in v1. Backups go to a local drive / folder the user picks.
 - No Windows 10, Linux or macOS support.
 - No re-linking of installed games to launchers in v1. Only **save files** are backed up; users re-add game folders in Steam/Epic/etc. themselves.
@@ -89,7 +89,7 @@ flowchart TB
 
 ### Workspace layout
 ```
-newgame-plus/
+NGplus/
 ├─ Cargo.toml              # workspace
 ├─ crates/
 │  ├─ core/                # all logic, no UI dependency
@@ -259,7 +259,7 @@ apps = [
 - **Restore:** `ludusavi restore --path <backup>\saves --api --force` (`--preview` first).
 - Copy `ludusavi.exe` into `tools/` during backup, so restoring saves works even before winget is ready.
 - Credit Ludusavi clearly in README and About screen.
-- **Goldberg Steam emulator saves** (`%APPDATA%\Goldberg SteamEmu Saves`, gbe_fork's `%APPDATA%\GSE Saves`; paths in `data/tools.toml`) aren't in Ludusavi's manifest. NewGame+ lists each app-ID folder (named from Ludusavi's manifest by Steam ID) and the emulator's `settings` folder in the same game list, copies them to `goldberg/`, and restores them with keep-both for files that differ.
+- **Goldberg Steam emulator saves** (`%APPDATA%\Goldberg SteamEmu Saves`, gbe_fork's `%APPDATA%\GSE Saves`; paths in `data/tools.toml`) aren't in Ludusavi's manifest. NGplus lists each app-ID folder (named from Ludusavi's manifest by Steam ID) and the emulator's `settings` folder in the same game list, copies them to `goldberg/`, and restores them with keep-both for files that differ.
 
 ### 5.3 Folders
 - Copy folders from the profile (plus ones the user adds in the UI) with progress, size estimate, and exclude patterns.
@@ -339,8 +339,8 @@ The last step of *After reset*, also available on its own from Home. Inspired by
 - Refuse to use the C: drive (or the Windows drive) as the backup location, with a clear explanation.
 
 ### 5.10 In-app updates
-NewGame+ is often run months apart, right after a fresh install, from an old copy on the backup drive, so it must update itself easily.
-- **Check:** at startup, at most once a day, call the GitHub API for the latest release of `newgame-plus` (`/repos/<owner>/newgame-plus/releases/latest`). Compare its tag with the app's version using `semver`. Ignore pre-releases unless the user opts in. No internet or API error → skip silently, never block startup.
+NGplus is often run months apart, right after a fresh install, from an old copy on the backup drive, so it must update itself easily.
+- **Check:** at startup, at most once a day, call the GitHub API for the latest release of `NGplus` (`/repos/<owner>/NGplus/releases/latest`). Compare its tag with the app's version using `semver`. Ignore pre-releases unless the user opts in. No internet or API error → skip silently, never block startup.
 - **Show:** a slim banner on Home: "v0.3.0 is available · What's new · Update". *What's new* shows the release notes. No pop-ups.
 - **Never during a job:** the Update button is disabled while a backup, restore or optimize job runs.
 - **Update:** download `ngplus.exe` and `ngplus.exe.sha256` from the release assets → verify SHA-256 → replace the running exe with `self-replace` → restart into the same screen. Because the app is portable, the exe on the backup drive itself gets updated.
@@ -349,14 +349,14 @@ NewGame+ is often run months apart, right after a fresh install, from an old cop
 - If the download or checksum fails: keep the current exe untouched and show a clear error with a link to the Releases page.
 
 ### 5.11 Ready to reset (reinstall guide)
-NewGame+ never reinstalls Windows itself. After a successful backup it shows a **Ready to reset** screen with three ways to do it, best first:
+NGplus never reinstalls Windows itself. After a successful backup it shows a **Ready to reset** screen with three ways to do it, best first:
 
 1. **From an ISO, no USB** (recommended when Windows still boots)
    - Look for Windows 11 ISOs in the backup folder, `Downloads` and the root of non-system drives (`*.iso`, then confirm by checking for `sources\install.wim` or `install.esd` after mounting). Let the user browse for one too, and link to Microsoft's Windows 11 download page if none is found.
    - Show the ISO's Windows version/build (read with `dism /Get-WimInfo`) so the user knows whether it's current.
    - **Mount & start setup:** `Mount-DiskImage` (PowerShell) → run `setup.exe` from the mounted drive.
    - Big reminder before starting: in setup choose **Change what to keep → Nothing**.
-   - **Reinstall from an ISO… (optional):** the Prepare USB answer file for this route. `setup.exe /unattend` doesn't apply when setup runs from Windows (Microsoft's command-line docs), so the file goes to `%WINDIR%\Panther\Unattend\Unattend.xml`, which setup reads only on such "downlevel" runs. NewGame+ copies itself to the backup drive for the answer file's specialize command, then starts setup.exe with no options; what to keep stays the user's choice (`/Auto Clean` would choose for them and can't be combined with an answer file).
+   - **Reinstall from an ISO… (optional):** the Prepare USB answer file for this route. `setup.exe /unattend` doesn't apply when setup runs from Windows (Microsoft's command-line docs), so the file goes to `%WINDIR%\Panther\Unattend\Unattend.xml`, which setup reads only on such "downlevel" runs. NGplus copies itself to the backup drive for the answer file's specialize command, then starts setup.exe with no options; what to keep stays the user's choice (`/Auto Clean` would choose for them and can't be combined with an answer file).
 2. **Reset this PC** (no ISO needed)
    - Button opens `ms-settings:recovery`. Steps shown: *Reset PC → Remove everything → Cloud download*.
    - **Warning in big letters:** leave **"Delete files from all drives"** OFF, because the backup lives on another drive.
@@ -404,7 +404,7 @@ On every path: show where the backup is and remind the user to start `ngplus.exe
 
 The updater can be built earlier (any time after the first GitHub Release exists) so testers always run the latest build.
 
-Later ideas: "Prepare USB" step that adds an `autounattend.xml` to a normal Windows USB (skip Microsoft account / setup screens, launch NewGame+ on first login), more tweaks, community profiles folder, Latvian and other translations, re-linking installed games to launchers (remember Steam library folders, back up/restore Epic's install manifests on C:, guided steps for other launchers), automatic driver downloads, scheduled health checks.
+Later ideas: "Prepare USB" step that adds an `autounattend.xml` to a normal Windows USB (skip Microsoft account / setup screens, launch NGplus on first login), more tweaks, community profiles folder, Latvian and other translations, re-linking installed games to launchers (remember Steam library folders, back up/restore Epic's install manifests on C:, guided steps for other launchers), automatic driver downloads, scheduled health checks.
 
 ---
 
@@ -416,7 +416,7 @@ Later ideas: "Prepare USB" step that adds an `autounattend.xml` to a normal Wind
 ---
 
 ## 8. GitHub setup
-- Public repo `newgame-plus`, MIT license.
+- Public repo `NGplus`, MIT license.
 - **README:** what it does, screenshot, download link, "Windows protected your PC" SmartScreen note (unsigned exe → *More info → Run anyway*), credits.
 - **ci.yml:** on push/PR, `windows-latest`: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo build --release`.
 - **release.yml:** on tag `v*`: build release, attach `ngplus.exe`, `ngplus.exe.sha256` (for the updater) and a zip with `profiles/` to the GitHub Release. Release notes come from the tag / changelog and are shown in the app's *What's new*.

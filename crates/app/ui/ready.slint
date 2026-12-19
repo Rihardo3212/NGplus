@@ -1,5 +1,5 @@
 // "Ready to reset": shown after a backup. Three ways to reinstall Windows,
-// best first (PLAN.md 5.11). NewGame+ never reinstalls Windows itself.
+// best first (PLAN.md 5.11). NGplus never reinstalls Windows itself.
 
 import { Theme } from "theme.slint";
 import { Badge, BusyLine, Card, CardTitle, Footer, LinkButton, MutedText, Notice, PageHeader, PrimaryButton, SecondaryButton, TextField } from "components.slint";
@@ -41,7 +41,7 @@ export global ReadyState {
     // Stages as for the USB.
     in-out property <int> answer-stage;
     in-out property <bool> answer-removing;
-    // NewGame+'s answer file is in place (setup hasn't run yet).
+    // NGplus's answer file is in place (setup hasn't run yet).
     in-out property <bool> answer-present;
     in-out property <[string]> answer-preview;
     in-out property <string> answer-message;
@@ -238,7 +238,7 @@ export component ReadyView inherits VerticalLayout {
                 }
 
                 MutedText {
-                    text: @tr("Also without internet. Makes a local account with no password, then opens NewGame+. Setup installs Windows fresh: you pick the partition Windows is on now. Windows asks for admin permission twice: for NewGame+, then for setup.");
+                    text: @tr("Also without internet. Makes a local account with no password, then opens NGplus. Setup installs Windows fresh: you pick the partition Windows is on now. Windows asks for admin permission twice: for NGplus, then for setup.");
                     font-size: Theme.font-size-small;
                     wrap: word-wrap;
                 }
@@ -434,7 +434,7 @@ export component ReadyView inherits VerticalLayout {
                 }
 
                 MutedText {
-                    text: @tr("Skips the Microsoft account and privacy screens, makes a local account with no password, then opens NewGame+.");
+                    text: @tr("Skips the Microsoft account and privacy screens, makes a local account with no password, then opens NGplus.");
                     font-size: Theme.font-size-small;
                     wrap: word-wrap;
                 }

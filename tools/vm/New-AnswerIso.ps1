@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds a small ISO with NewGame+'s Autounattend.xml and ngplus.exe, to
+    Builds a small ISO with NGplus's Autounattend.xml and ngplus.exe, to
     test "Prepare USB" in a Hyper-V VM.
 
 .DESCRIPTION

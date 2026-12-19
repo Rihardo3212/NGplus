@@ -340,7 +340,7 @@ fn browse(ui: &AppWindow) {
                 }
                 None => state.set_error(
                     format!(
-                        "{} is not a NewGame+ backup (there's no manifest.toml in it).",
+                        "{} is not a NGplus backup (there's no manifest.toml in it).",
                         folder.display()
                     )
                     .into(),
@@ -436,7 +436,7 @@ fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, backup: Op
             }
             None => {
                 with(|s| s.talon = None);
-                "Talon is an outside debloater NewGame+ can run here. To use it, unzip it into Downloads or the backup folder, or find Talon.exe.".into()
+                "Talon is an outside debloater NGplus can run here. To use it, unzip it into Downloads or the backup folder, or find Talon.exe.".into()
             }
         };
         with(|s| s.talon_on &= s.talon.is_some());

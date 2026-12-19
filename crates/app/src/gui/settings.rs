@@ -116,7 +116,7 @@ pub fn init(ui: &AppWindow) {
         let weak = weak.clone();
         std::thread::spawn(move || {
             let Some(file) = rfd::FileDialog::new()
-                .set_title("Import a NewGame+ profile")
+                .set_title("Import a NGplus profile")
                 .add_filter("Profile", &["toml"])
                 .pick_file()
             else {
@@ -136,7 +136,7 @@ pub fn init(ui: &AppWindow) {
                     }
                     text
                 }
-                Err(e) => format!("That file isn't a profile NewGame+ can read: {e}"),
+                Err(e) => format!("That file isn't a profile NGplus can read: {e}"),
             };
             let _ = weak.upgrade_in_event_loop(move |ui| fill_profiles(&ui, message));
         });
@@ -334,7 +334,7 @@ fn update_now(ui: &AppWindow) {
                             app.set_update_busy(false);
                             app.set_update_available(false);
                             app.set_update_status(
-                                format!("Updated. Start NewGame+ again to use it ({e}).").into(),
+                                format!("Updated. Start NGplus again to use it ({e}).").into(),
                             );
                         }
                     }

@@ -274,7 +274,7 @@ pub fn start(_exe: &std::path::Path) -> std::result::Result<Helper, StartError> 
 #[cfg(windows)]
 pub fn connect(name: &str, parent_pid: u32) -> Result<(BufReader<File>, File, BufReader<File>)> {
     if !name.starts_with(r"\\.\pipe\ngplus-") {
-        return Err(Error::msg(format!("not a NewGame+ pipe: {name}")));
+        return Err(Error::msg(format!("not a NGplus pipe: {name}")));
     }
     let file = open_pipe(name, true, parent_pid)?;
     let cancel = open_pipe(&cancel_pipe_name(name), false, parent_pid)?;
@@ -299,7 +299,7 @@ fn open_pipe(name: &str, write: bool, server_pid: u32) -> Result<File> {
     let ok = unsafe { GetNamedPipeServerProcessId(raw, &mut pid) };
     if ok == 0 || pid != server_pid {
         return Err(Error::msg(
-            "the pipe doesn't belong to the NewGame+ that asked for admin rights",
+            "the pipe doesn't belong to the NGplus that asked for admin rights",
         ));
     }
     Ok(file)

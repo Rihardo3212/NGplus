@@ -1,7 +1,7 @@
 //! Weekly PC Health check (opt-in). A scheduled task in the user's own Task
 //! Scheduler runs `ngplus health --scheduled` once a week, or at the next
 //! sign-in when the PC was off. It only reads: when something new shows up,
-//! it opens NewGame+ on PC Health, once for each new finding.
+//! it opens NGplus on PC Health, once for each new finding.
 //!
 //! [`ScheduleCheckStep`] creates the task and [`UnscheduleCheckStep`] removes
 //! it; nothing else is touched.
@@ -16,15 +16,17 @@ use crate::job::{ItemKind, Preview, PreviewItem, Step, StepContext, StepReport};
 use crate::process;
 
 /// The task's name in Task Scheduler (root folder, this user).
-pub const TASK_NAME: &str = "NewGame+ weekly health check";
+pub const TASK_NAME: &str = "NGplus weekly health check";
 /// The argument the task passes.
 pub const SCHEDULED_ARG: &str = "--scheduled";
-const MARKER: &str = "Made by NewGame+";
+const MARKER: &str = "Made by NGplus";
+/// The name versions before 0.20.0 (then called NewGame+) gave the task.
+const LEGACY_TASK_NAME: &str = "NewGame+ weekly health check";
 
 /// Is this our task (a path from `schtasks /query`)?
 pub fn is_our_task(path: &str) -> bool {
-    path.trim_start_matches('\\')
-        .eq_ignore_ascii_case(TASK_NAME)
+    let name = path.trim_start_matches('\\');
+    name.eq_ignore_ascii_case(TASK_NAME) || name.eq_ignore_ascii_case(LEGACY_TASK_NAME)
 }
 
 fn xml_escape(s: &str) -> String {
@@ -43,7 +45,7 @@ pub fn task_xml(exe: &Path, start: chrono::NaiveDate) -> String {
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>{MARKER}. Checks PC Health once a week and opens NewGame+ only when something new shows up. Turn it off in NewGame+ (PC Health).</Description>
+    <Description>{MARKER}. Checks PC Health once a week and opens NGplus only when something new shows up. Turn it off in NGplus (PC Health).</Description>
   </RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
@@ -91,11 +93,23 @@ pub fn next_sunday(today: chrono::NaiveDate) -> chrono::NaiveDate {
     today + chrono::Days::new(u64::from(days))
 }
 
-/// Is the weekly check turned on?
-pub fn is_enabled() -> bool {
+fn task_exists(name: &str) -> bool {
     let mut cmd = process::command("schtasks");
-    cmd.args(["/Query", "/TN", TASK_NAME]);
+    cmd.args(["/Query", "/TN", name]);
     process::run(cmd).map(|o| o.success()).unwrap_or(false)
+}
+
+/// Our task's names that exist in Task Scheduler.
+fn found_tasks() -> Vec<&'static str> {
+    [TASK_NAME, LEGACY_TASK_NAME]
+        .into_iter()
+        .filter(|n| task_exists(n))
+        .collect()
+}
+
+/// Is the weekly check turned on (under either name)?
+pub fn is_enabled() -> bool {
+    task_exists(TASK_NAME) || task_exists(LEGACY_TASK_NAME)
 }
 
 fn schtasks(args: &[&str], what: &str) -> Result<()> {
@@ -124,16 +138,25 @@ fn data_file(name: &str) -> Result<PathBuf> {
 /// Turns the weekly check on (or points it at this exe again).
 pub struct ScheduleCheckStep {
     exe: PathBuf,
-    enabled: Option<bool>,
+    found: Option<Vec<&'static str>>,
 }
 
 impl ScheduleCheckStep {
     pub fn new(exe: PathBuf) -> Self {
-        ScheduleCheckStep { exe, enabled: None }
+        ScheduleCheckStep { exe, found: None }
+    }
+
+    fn found(&mut self) -> &[&'static str] {
+        self.found.get_or_insert_with(found_tasks)
     }
 
     fn enabled(&mut self) -> bool {
-        *self.enabled.get_or_insert_with(is_enabled)
+        !self.found().is_empty()
+    }
+
+    /// The task is there under its old name (to be replaced).
+    fn legacy(&mut self) -> bool {
+        self.found().contains(&LEGACY_TASK_NAME)
     }
 }
 
@@ -145,7 +168,7 @@ impl Step for ScheduleCheckStep {
     fn preview(&mut self) -> Result<Preview> {
         let already = self.enabled();
         let mut items = vec![PreviewItem::new(
-            if already {
+            if self.found().contains(&TASK_NAME) {
                 ItemKind::Change
             } else {
                 ItemKind::Add
@@ -156,15 +179,22 @@ impl Step for ScheduleCheckStep {
                 self.exe.display()
             ),
         )];
+        if self.legacy() {
+            items.push(PreviewItem::new(
+                ItemKind::Remove,
+                format!("Scheduled task \"{LEGACY_TASK_NAME}\""),
+                "the same check under the app's old name; the task above replaces it",
+            ));
+        }
         items.push(PreviewItem::new(
             ItemKind::Info,
             "Only reads",
-            "Opens NewGame+ on PC Health only when something new shows up. Turn it off here any time.",
+            "Opens NGplus on PC Health only when something new shows up. Turn it off here any time.",
         ));
         if !crate::paths::is_on_windows_drive(&self.exe) {
             items.push(PreviewItem::new(
                 ItemKind::Warning,
-                "NewGame+ runs from another drive",
+                "NGplus runs from another drive",
                 "The check only works while that drive is connected. Copy ngplus.exe to the PC first for a lasting check.",
             ));
         }
@@ -181,7 +211,7 @@ impl Step for ScheduleCheckStep {
         }
         Ok(Preview {
             summary: if already {
-                "The weekly check is on; it will use this copy of NewGame+".into()
+                "The weekly check is on; it will use this copy of NGplus".into()
             } else {
                 "Check PC Health once a week".into()
             },
@@ -201,7 +231,7 @@ impl Step for ScheduleCheckStep {
         std::fs::write(&path, bytes).map_err(|e| Error::io("could not write", &path, e))?;
         let xml_path = path.display().to_string();
         let mut args = vec!["/Create", "/TN", TASK_NAME, "/XML", xml_path.as_str()];
-        if self.enabled() {
+        if self.found().contains(&TASK_NAME) {
             // Our own task, shown as a change in the preview.
             args.push("/F");
         }
@@ -212,6 +242,13 @@ impl Step for ScheduleCheckStep {
             "created scheduled task \"{TASK_NAME}\" for {}",
             self.exe.display()
         ));
+        if self.legacy() {
+            schtasks(
+                &["/Delete", "/TN", LEGACY_TASK_NAME, "/F"],
+                "could not remove the task with the old name",
+            )?;
+            ctx.log(format!("removed scheduled task \"{LEGACY_TASK_NAME}\""));
+        }
         Ok(StepReport::new("Weekly health check is on"))
     }
 }
@@ -219,12 +256,16 @@ impl Step for ScheduleCheckStep {
 /// Turns the weekly check off: removes our task, nothing else.
 #[derive(Default)]
 pub struct UnscheduleCheckStep {
-    enabled: Option<bool>,
+    found: Option<Vec<&'static str>>,
 }
 
 impl UnscheduleCheckStep {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn found(&mut self) -> Vec<&'static str> {
+        self.found.get_or_insert_with(found_tasks).clone()
     }
 }
 
@@ -234,34 +275,35 @@ impl Step for UnscheduleCheckStep {
     }
 
     fn preview(&mut self) -> Result<Preview> {
-        let on = *self.enabled.get_or_insert_with(is_enabled);
+        let found = self.found();
         Ok(Preview {
-            summary: if on {
-                "Stop checking PC Health every week".into()
-            } else {
+            summary: if found.is_empty() {
                 "The weekly check is already off".into()
-            },
-            items: if on {
-                vec![PreviewItem::new(
-                    ItemKind::Remove,
-                    format!("Scheduled task \"{TASK_NAME}\""),
-                    "made by NewGame+",
-                )]
             } else {
-                Vec::new()
+                "Stop checking PC Health every week".into()
             },
+            items: found
+                .iter()
+                .map(|name| {
+                    PreviewItem::new(
+                        ItemKind::Remove,
+                        format!("Scheduled task \"{name}\""),
+                        "made by NGplus",
+                    )
+                })
+                .collect(),
         })
     }
 
     fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
-        if !*self.enabled.get_or_insert_with(is_enabled) {
+        let found = self.found();
+        if found.is_empty() {
             return Ok(StepReport::new("The weekly check was already off"));
         }
-        schtasks(
-            &["/Delete", "/TN", TASK_NAME, "/F"],
-            "could not remove the task",
-        )?;
-        ctx.log(format!("removed scheduled task \"{TASK_NAME}\""));
+        for name in found {
+            schtasks(&["/Delete", "/TN", name, "/F"], "could not remove the task")?;
+            ctx.log(format!("removed scheduled task \"{name}\""));
+        }
         if let Ok(path) = LastCheck::default_path() {
             let _ = std::fs::remove_file(path);
         }
@@ -274,7 +316,7 @@ impl Step for UnscheduleCheckStep {
 pub struct LastCheck {
     pub checked_at: String,
     pub issues: usize,
-    /// Every finding already shown, so each one opens NewGame+ only once.
+    /// Every finding already shown, so each one opens NGplus only once.
     #[serde(default)]
     pub seen: Vec<String>,
 }
@@ -324,7 +366,7 @@ pub fn finding_keys(report: &HealthReport) -> Vec<String> {
     keys
 }
 
-/// Records a weekly check and says whether to open NewGame+: only when a
+/// Records a weekly check and says whether to open NGplus: only when a
 /// finding wasn't there last time. Findings that went away are forgotten,
 /// so they count as new if they come back.
 pub fn record_check(path: &Path, report: &HealthReport, now: &str) -> Result<bool> {
@@ -403,7 +445,8 @@ mod tests {
 
     #[test]
     fn our_task_is_recognised() {
-        assert!(is_our_task(r"\NewGame+ weekly health check"));
+        assert!(is_our_task(r"\NGplus weekly health check"));
+        assert!(is_our_task(r"\NGplus weekly health check"));
         assert!(!is_our_task(r"\Other task"));
     }
 

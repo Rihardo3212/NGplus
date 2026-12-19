@@ -2,7 +2,7 @@
 //!
 //! Ludusavi isn't bundled. It is found next to `ngplus.exe`, in the backup's
 //! `tools\` folder, on PATH or in winget's folders, and downloaded with winget
-//! when it is missing. NewGame+ runs it with `--api` and reads the JSON.
+//! when it is missing. NGplus runs it with `--api` and reads the JSON.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -311,7 +311,7 @@ pub fn parse_api(json: &str) -> Result<SavesScan> {
 
 /// Which Ludusavi settings folder to use. People who already use Ludusavi
 /// keep their own settings (custom games, extra folders). Everyone else gets
-/// a private one in NewGame+'s data folder, so nothing is added to their
+/// a private one in NGplus's data folder, so nothing is added to their
 /// profile. `NGPLUS_LUDUSAVI_CONFIG` overrides both (for tests).
 fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("NGPLUS_LUDUSAVI_CONFIG") {
@@ -329,7 +329,7 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 /// Where Ludusavi's game list (`manifest.yaml`) may be: the settings folder
-/// NewGame+ runs it with, then Ludusavi's own.
+/// NGplus runs it with, then Ludusavi's own.
 pub(crate) fn manifest_paths() -> Vec<PathBuf> {
     let own = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ludusavi"));
     config_dir()
@@ -482,7 +482,7 @@ fn add_restore_redirect(config: &str, source: &str, target: &str) -> String {
 }
 
 /// A Ludusavi settings folder for this restore with the redirect added,
-/// made fresh in NewGame+'s data folder from the settings Ludusavi uses.
+/// made fresh in NGplus's data folder from the settings Ludusavi uses.
 fn redirect_config_dir(source: &str, target: &str) -> Result<PathBuf> {
     let from = config_dir()
         .or_else(|| std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("ludusavi")));
@@ -491,7 +491,7 @@ fn redirect_config_dir(source: &str, target: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// NewGame+'s own temporary Ludusavi config for a new user folder. Only
+/// NGplus's own temporary Ludusavi config for a new user folder. Only
 /// copies live there (config, game list, cache), so it is removed after use.
 fn redirect_dir() -> Result<PathBuf> {
     Ok(crate::paths::local_data_dir()
@@ -944,9 +944,7 @@ fn write_games_txt(backup: &BackupDir, scan: &SavesScan, goldberg: &[GoldbergSav
         text.push_str(&format!("{}  ({})\n", g.name, format_bytes(g.bytes)));
     }
     if !goldberg.is_empty() {
-        text.push_str(
-            "\n# Goldberg Steam emulator saves (copied by NewGame+ to ..\\goldberg).\n\n",
-        );
+        text.push_str("\n# Goldberg Steam emulator saves (copied by NGplus to ..\\goldberg).\n\n");
         for g in goldberg {
             text.push_str(&format!("{}  ({})\n", g.name, format_bytes(g.bytes())));
         }
@@ -971,7 +969,7 @@ pub struct SavesRestore {
     scan: Option<SavesScan>,
     /// `(old, new)` user folders when the user name changed.
     redirect: Option<(String, String)>,
-    /// Goldberg emulator saves, restored by NewGame+ itself.
+    /// Goldberg emulator saves, restored by NGplus itself.
     goldberg: Option<FoldersRestore>,
 }
 

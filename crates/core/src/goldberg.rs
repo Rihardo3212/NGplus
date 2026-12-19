@@ -3,7 +3,7 @@
 //! The emulator keeps each game's Steam Cloud files, achievements and stats
 //! in one folder per Steam app ID under `%APPDATA%\Goldberg SteamEmu Saves`
 //! (gbe_fork: `%APPDATA%\GSE Saves`), next to its own `settings` folder.
-//! Ludusavi's game list doesn't include those paths, so NewGame+ copies them
+//! Ludusavi's game list doesn't include those paths, so NGplus copies them
 //! itself into `<backup>\goldberg` and back after the reset. They sit under
 //! `%APPDATA%`, so a new Windows user name needs no redirect.
 
@@ -336,7 +336,7 @@ pub fn saved(backup: &BackupDir) -> Vec<SavedFolder> {
 }
 
 /// Restores the backup's Goldberg saves. A different file already on this PC
-/// is kept under a new name ("… (before NewGame+)") before the backup copy
+/// is kept under a new name ("… (before NGplus)") before the backup copy
 /// goes in its place, so nothing is lost.
 pub(crate) fn restore_step(backup: &BackupDir, span: (f32, f32)) -> Option<FoldersRestore> {
     let folders = saved(backup);
@@ -513,7 +513,7 @@ Other:
             "from before"
         );
         assert_eq!(
-            fs::read_to_string(saves.join(r"480\remote\slot1 (before NewGame+).sav")).unwrap(),
+            fs::read_to_string(saves.join(r"480\remote\slot1 (before NGplus).sav")).unwrap(),
             "fresh",
             "the file on this PC is kept"
         );

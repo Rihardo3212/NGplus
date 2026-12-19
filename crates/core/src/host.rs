@@ -172,7 +172,7 @@ impl PowerPlans for FakePower {
 // ---------------------------------------------------------------------------
 // Services
 
-/// How a service starts. Only these four are ever set by NewGame+.
+/// How a service starts. Only these four are ever set by NGplus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartMode {

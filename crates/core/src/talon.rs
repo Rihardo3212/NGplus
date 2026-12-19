@@ -1,15 +1,15 @@
 //! Talon, an outside debloater by Raven Technologies Group, as an optional
 //! extra for Debloat & Optimize.
 //!
-//! NewGame+ never downloads Talon: the user gets it from Talon's own page
+//! NGplus never downloads Talon: the user gets it from Talon's own page
 //! (it isn't signed, and its only checksum is inside Talon's install
-//! script, which also adds a Windows Security exclusion; NewGame+ runs
-//! neither). NewGame+ finds the folder the user unzipped, checks that
+//! script, which also adds a Windows Security exclusion; NGplus runs
+//! neither). NGplus finds the folder the user unzipped, checks that
 //! `Talon.exe` says it is Talon, and runs it unattended (`headless=true`) in
 //! the admin helper, so there is no second admin prompt.
 //!
 //! What Talon does is decided here, with explicit arguments, and never
-//! includes the steps that go against NewGame+'s own rules: Windows Update
+//! includes the steps that go against NGplus's own rules: Windows Update
 //! settings (Talon would delay feature updates for a year and leave out
 //! drivers), the wallpaper, browser and program installs, and Group Policy.
 //! The rest follows Talon's own presets, read from Talon's folder, so they
@@ -23,7 +23,7 @@
 //! kept unless the user says otherwise ([`TalonOptions::keep_xbox`]). Edge
 //! is only removed when asked ([`TalonOptions::remove_edge`]).
 //!
-//! NewGame+ can't undo Talon. A restore point is made right before it, and
+//! NGplus can't undo Talon. A restore point is made right before it, and
 //! Talon doesn't run if that fails.
 
 use std::collections::VecDeque;
@@ -144,7 +144,7 @@ impl Talon {
     }
 }
 
-/// Checks the parts of a Talon folder NewGame+ relies on: the file name and
+/// Checks the parts of a Talon folder NGplus relies on: the file name and
 /// the presets next to it. No program is run.
 pub fn check_folder(exe: &Path) -> Result<()> {
     let named_right = exe
@@ -248,7 +248,7 @@ fn preset_path(dir: &Path, preset: &str) -> PathBuf {
     dir.join("presets").join(format!("{preset}.json"))
 }
 
-/// The parts of a Talon preset NewGame+ uses.
+/// The parts of a Talon preset NGplus uses.
 #[derive(Debug, Deserialize)]
 struct PresetFile {
     winutil_config: serde_json::Value,
@@ -276,13 +276,13 @@ pub fn config_json(preset_text: &str, opts: &TalonOptions) -> Result<String> {
 }
 
 /// Talon's command line. Every step is named, so a newer Talon's defaults
-/// can't turn on something NewGame+ didn't show.
+/// can't turn on something NGplus didn't show.
 pub fn args(opts: &TalonOptions, config: &Path) -> Vec<String> {
     let flag = |key: &str, on: bool| format!("{key}={on}");
     vec![
         "headless=true".into(),
         format!("config={}", config.display()),
-        // Never: against NewGame+'s rules, or not wanted here.
+        // Never: against NGplus's rules, or not wanted here.
         flag("configure-updates", false),
         flag("apply-background", false),
         flag("browser-installation", false),
@@ -332,7 +332,7 @@ pub fn error_line(lines: &[String]) -> Option<String> {
 }
 
 /// Runs Talon and waits for it. Needs admin rights: called in the admin
-/// helper (or when NewGame+ itself runs as admin). Checks `exe` again here.
+/// helper (or when NGplus itself runs as admin). Checks `exe` again here.
 pub fn run(
     exe: &Path,
     opts: &TalonOptions,
@@ -360,7 +360,7 @@ pub fn run(
     let _ = std::fs::remove_file(&config);
     let out = result.map_err(|e| match e {
         Error::Command { message, .. } if is_blocked(&message) => Error::msg(format!(
-            "Windows Security blocked Talon ({message}). NewGame+ doesn't add exceptions to Windows Security; nothing was changed by Talon."
+            "Windows Security blocked Talon ({message}). NGplus doesn't add exceptions to Windows Security; nothing was changed by Talon."
         )),
         Error::Cancelled => Error::msg(
             "Talon was stopped part way. Some of its changes may be done; the restore point made before it can take them back.",
@@ -431,7 +431,7 @@ impl LogTail {
     }
 }
 
-/// "Run Talon": a restore point, then Talon. Not undoable by NewGame+, which
+/// "Run Talon": a restore point, then Talon. Not undoable by NGplus, which
 /// the preview says first.
 pub struct TalonStep {
     exe: PathBuf,
@@ -449,8 +449,8 @@ pub fn preview_items(talon: &Talon, opts: &TalonOptions) -> Vec<PreviewItem> {
     let mut items = vec![
         PreviewItem::new(
             ItemKind::Warning,
-            "Outside tool: NewGame+ can't undo it",
-            "Talon is made by Raven Technologies Group, not NewGame+. Undo all in Debloat & Optimize doesn't cover it; the restore point does.",
+            "Outside tool: NGplus can't undo it",
+            "Talon is made by Raven Technologies Group, not NGplus. Undo all in Debloat & Optimize doesn't cover it; the restore point does.",
         ),
         PreviewItem::new(ItemKind::Info, talon.describe(), talon.exe.display().to_string()),
         PreviewItem::new(

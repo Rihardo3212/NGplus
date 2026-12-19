@@ -1,8 +1,8 @@
-# Windows settings NewGame+ can carry over to the fresh install and undo.
+# Windows settings NGplus can carry over to the fresh install and undo.
 #
 # Each tweak sets one or more registry values. `on` is the value that turns
 # the tweak on; `off` is the Windows default. When `off` is missing, turning
-# the tweak off removes the value. Before applying, NewGame+ saves whatever
+# the tweak off removes the value. Before applying, NGplus saves whatever
 # was there, and Undo puts exactly that back.
 #
 # Rules (see PLAN.md 5.5):
@@ -19,7 +19,7 @@
 # Refresh: "mouse", "sticky_keys" or "theme" tells running Windows about the
 # new values right after they're written (SystemParametersInfo or the
 # WM_SETTINGCHANGE broadcast the Settings app sends), so no sign-out is
-# needed. If that fails, NewGame+ asks to sign out instead. `restart` is
+# needed. If that fails, NGplus asks to sign out instead. `restart` is
 # what's still needed after a refresh.
 
 # --- Appearance ------------------------------------------------------------
