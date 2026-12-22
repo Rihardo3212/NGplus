@@ -908,10 +908,9 @@ impl LaunchersRestore {
                 continue;
             }
             if let Some(old) = self.moved_from(&g.install_location) {
-                let text = std::fs::read_to_string(&source)
-                    .map_err(|e| Error::io("could not read", &source, e))?;
-                let mut item: serde_json::Value = serde_json::from_str(&text)
-                    .map_err(|e| Error::parse(source.display(), e.to_string()))?;
+                let mut item = read_epic_json(&source)?.ok_or_else(|| {
+                    Error::msg(format!("{} is missing from the backup", source.display()))
+                })?;
                 repath_json(&mut item, old, &g.install_location);
                 let text =
                     serde_json::to_string_pretty(&item).map_err(|e| Error::msg(e.to_string()))?;
@@ -1044,7 +1043,7 @@ impl Step for LaunchersRestore {
             if (self.is_epic_running)() {
                 warnings.push(
                     "The Epic Games Launcher was open, so its games were not re-linked. \
-                     Close it and run After reset again, or follow the steps below."
+                     Close it and run Restore again, or follow the steps below."
                         .to_string(),
                 );
                 fallback = to_relink;
@@ -1419,13 +1418,16 @@ mod tests {
         std::fs::create_dir_all(&epic_dir).unwrap();
         std::fs::write(
             epic_dir.join("ABC.item"),
-            serde_json::json!({
-                "AppName": "ExampleApp",
-                "InstallLocation": old,
-                "ManifestLocation": format!(r"{old}\.egstore"),
-                "Other": r"C:\ProgramData\Epic",
-            })
-            .to_string(),
+            // Epic sometimes starts its files with a byte-order mark.
+            format!(
+                "\u{feff}{}",
+                serde_json::json!({
+                    "AppName": "ExampleApp",
+                    "InstallLocation": old,
+                    "ManifestLocation": format!(r"{old}\.egstore"),
+                    "Other": r"C:\ProgramData\Epic",
+                })
+            ),
         )
         .unwrap();
         let saved = SavedLaunchers {

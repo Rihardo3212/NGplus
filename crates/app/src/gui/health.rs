@@ -2,7 +2,6 @@
 //! can be undone, cleanup and the history of changes.
 
 use std::cell::{Cell, RefCell};
-use std::sync::{Arc, Mutex};
 
 use ngplus_core::backup_dir::{ago, plural};
 use ngplus_core::health::{
@@ -15,7 +14,8 @@ use ngplus_core::schedule;
 use slint::{ComponentHandle, Model, SharedString};
 
 use super::jobrun;
-use super::util::{model, section};
+use super::pending::{self, Pending};
+use super::util::model;
 use crate::{
     AppState, AppWindow, CleanRow, HealthGroup, HealthRow, HealthState, HistoryRow, HomeItem,
 };
@@ -33,7 +33,7 @@ struct Health {
     report: Option<HealthReport>,
     actions: Vec<Vec<RowAction>>,
     cleanup: Vec<(CleanupTarget, CleanupSize, bool)>,
-    steps: Arc<Mutex<Vec<Box<dyn Step>>>>,
+    steps: Pending,
     scanning: bool,
 }
 
@@ -601,8 +601,10 @@ fn render_cleanup(ui: &AppWindow) {
 
 /// Builds the steps on a worker thread and shows their previews.
 fn prepare(ui: &AppWindow, title: &str, subtitle: &str, done: &str, build: Build) {
-    let slot = with(|s| s.steps.clone());
+    let pending = with(|s| s.steps.clone());
+    let ticket = pending.begin();
     let state = ui.global::<HealthState>();
+    state.set_can_run(false);
     state.set_action_title(title.into());
     state.set_action_subtitle(subtitle.into());
     state.set_done_title(done.into());
@@ -611,20 +613,14 @@ fn prepare(ui: &AppWindow, title: &str, subtitle: &str, done: &str, build: Build
     state.set_preview(model(Vec::new()));
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let mut sections = Vec::new();
-        match build() {
-            Ok(mut steps) => {
-                for step in steps.iter_mut() {
-                    let result = step.preview().map_err(|e| e.to_string());
-                    sections.push((step.title(), result));
-                }
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = steps;
-            }
-            Err(e) => sections.push(("PC Health".to_string(), Err(e.to_string()))),
-        }
+        let shown = pending::build(&pending, ticket, "PC Health", build);
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            if !pending.is_newest(ticket) {
+                return;
+            }
             let state = ui.global::<HealthState>();
-            state.set_preview(model(sections.iter().map(|(t, r)| section(t, r)).collect()));
+            state.set_preview(shown.sections());
+            state.set_can_run(shown.can_run);
             state.set_preparing(false);
         });
     });
@@ -634,7 +630,7 @@ fn run(ui: &AppWindow) {
     if jobrun::is_running(ui) {
         return;
     }
-    let steps = with(|s| std::mem::take(&mut *s.steps.lock().unwrap_or_else(|e| e.into_inner())));
+    let steps = with(|s| s.steps.take());
     if steps.is_empty() {
         return;
     }
@@ -642,8 +638,10 @@ fn run(ui: &AppWindow) {
     if let Ok(dir) = ngplus_core::paths::log_dir() {
         let _ = log.add_file(&dir.join("health.log"));
     }
-    ui.global::<HealthState>().set_stage(2);
-    jobrun::start(ui, "health", steps, log, |_ui, outcome| {
+    let state = ui.global::<HealthState>();
+    state.set_stage(2);
+    let name = state.get_action_title();
+    jobrun::start(ui, "health", &name, steps, log, |_ui, outcome| {
         tracing::info!(
             ok = outcome.all_ok(),
             cancelled = outcome.cancelled,

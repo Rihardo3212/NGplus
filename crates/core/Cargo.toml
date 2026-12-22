@@ -21,6 +21,7 @@ semver.workspace = true
 ureq = "3"
 sha2 = "0.11"
 self-replace = "1"
+unicode-width = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true

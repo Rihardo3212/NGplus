@@ -5,6 +5,140 @@ use slint::ComponentHandle;
 
 use super::*;
 
+/// Every page in every state worth looking at: (screen, stage, file name).
+/// For Reset Windows the "stage" is the way: 0 ISO, 1 Reset this PC, 2 USB.
+pub const SCREENS: [(Screen, i32, &str); 19] = [
+    (Screen::Home, 0, "home"),
+    (Screen::BeforeReset, 0, "back-up"),
+    (Screen::BeforeReset, 1, "back-up-preview"),
+    (Screen::BeforeReset, 2, "back-up-running"),
+    (Screen::Ready, 0, "reset-windows"),
+    (Screen::Ready, 1, "reset-this-pc"),
+    (Screen::Ready, 2, "reset-usb"),
+    (Screen::AfterReset, 0, "restore"),
+    (Screen::AfterReset, 1, "restore-choose"),
+    (Screen::AfterReset, 2, "restore-preview"),
+    (Screen::AfterReset, 3, "restore-done"),
+    (Screen::Debloat, 0, "debloat-optimize"),
+    (Screen::Debloat, 1, "debloat-preview"),
+    (Screen::Debloat, 2, "debloat-running"),
+    (Screen::Drivers, 0, "drivers"),
+    (Screen::Health, 0, "pc-health"),
+    (Screen::Health, 1, "pc-health-preview"),
+    (Screen::Health, 2, "pc-health-done"),
+    (Screen::Settings, 0, "settings"),
+];
+
+/// Opens a page at a stage of [`SCREENS`], with a job that fits.
+pub fn show(ui: &AppWindow, screen: Screen, stage: i32) {
+    // Switch away first, so the page is rebuilt for the new stage.
+    ui.set_current_screen(if screen == Screen::Home {
+        Screen::Settings
+    } else {
+        Screen::Home
+    });
+    let stage_of = |s: Screen| if screen == s { stage } else { 0 };
+    ui.global::<BeforeState>()
+        .set_stage(stage_of(Screen::BeforeReset));
+    ui.global::<ReadyState>().set_way(stage_of(Screen::Ready));
+    ui.global::<AfterState>()
+        .set_stage(stage_of(Screen::AfterReset));
+    ui.global::<DebloatState>()
+        .set_stage(stage_of(Screen::Debloat));
+    ui.global::<HealthState>()
+        .set_stage(stage_of(Screen::Health));
+    match (screen, stage) {
+        (Screen::BeforeReset, 2) => job(ui, "before", "Backing up", true),
+        (Screen::Debloat, 2) => job(ui, "debloat", "Optimizing", true),
+        (Screen::AfterReset, 3) => job(ui, "after", "Restoring", false),
+        (Screen::Health, 2) => job(ui, "health", "Clean up", false),
+        _ => ui.global::<JobState>().set_running(false),
+    }
+    ui.set_current_screen(screen);
+}
+
+/// A made-up job, halfway or finished.
+fn job(ui: &AppWindow, owner: &str, title: &str, running: bool) {
+    let model = |rows: Vec<StepRow>| slint::ModelRc::new(slint::VecModel::from(rows));
+    let text = |rows: &[&str]| {
+        slint::ModelRc::new(slint::VecModel::from(
+            rows.iter()
+                .map(|r| slint::SharedString::from(*r))
+                .collect::<Vec<_>>(),
+        ))
+    };
+    let step = |title: &str, status: &str, detail: &str, progress: f32| StepRow {
+        title: title.into(),
+        status: status.into(),
+        detail: detail.into(),
+        progress,
+    };
+    let job = ui.global::<JobState>();
+    job.set_owner(owner.into());
+    job.set_title(title.into());
+    job.set_running(running);
+    job.set_finished(!running);
+    job.set_steps(model(if running {
+        vec![
+            step("Save the app list", "done", "34 apps", 1.0),
+            step(
+                "Save game saves",
+                "running",
+                "Hades II · 1.9 GB of 3.4 GB",
+                0.56,
+            ),
+            step("Copy folders", "pending", "", 0.0),
+            step("Save settings", "pending", "", 0.0),
+        ]
+    } else {
+        vec![
+            step("Reinstall apps", "done", "31 installed, 1 failed", 1.0),
+            step("Restore game saves", "done", "12 games", 1.0),
+            step("Restore folders", "done", "9412 files", 1.0),
+            step("Apply settings", "skipped", "", 0.0),
+        ]
+    }));
+    job.set_overall(if running { 0.42 } else { 1.0 });
+    job.set_eta(if running {
+        "about 6 min left".into()
+    } else {
+        "Took 18 min 4 s".into()
+    });
+    job.set_summary(if running {
+        "".into()
+    } else {
+        "Finished, with one problem.".into()
+    });
+    job.set_log(text(&[
+        "20:14:02  Save the app list: 34 apps",
+        "20:14:03  Elden Ring: 28 files",
+        "20:14:09  Celeste: 6 files",
+        "20:14:10  Hades II: 212 files",
+    ]));
+    job.set_warnings(text(if running {
+        &[]
+    } else {
+        &["Example App: the installer stopped with code 1603."]
+    }));
+    job.set_manual(slint::ModelRc::new(slint::VecModel::from(if running {
+        Vec::new()
+    } else {
+        vec![
+            ManualRow {
+                name: "Example Studio 16".into(),
+                detail: "Not in winget. Download it from the maker.".into(),
+                url: "https://example.com".into(),
+            },
+            ManualRow {
+                name: "NVIDIA app".into(),
+                detail: "Graphics driver for the GeForce RTX 4070".into(),
+                url: "https://example.com".into(),
+            },
+        ]
+    })));
+    job.set_reboot_needed(!running);
+}
+
 /// Fills the screens with made-up example data, so the screenshots show
 /// something useful.
 pub fn fill(ui: &AppWindow) {
@@ -84,8 +218,8 @@ pub fn fill(ui: &AppWindow) {
     app.set_pc_rows(m(vec![
         info("Windows", "11 Pro 25H2"),
         info("Graphics", "NVIDIA GeForce RTX 4070"),
-        info("Processor", "AMD Ryzen 7 7800X3D 8-Core Processor"),
-        info("Profile", "Gaming"),
+        info("Processor", "Intel Core i5-14600K"),
+        info("Motherboard", "MSI PRO Z790-A"),
     ]));
     app.set_disk_text("C: 612 GB free of 931 GB".into());
     app.set_disk_used(0.34);
@@ -93,12 +227,14 @@ pub fn fill(ui: &AppWindow) {
     let before = ui.global::<BeforeState>();
     before.set_drive_names(s(&["E: · Games · 812 GB free of 1.8 TB"]));
     before.set_drive_index(0);
+    before.set_drive_used(0.56);
+    before.set_can_run(true);
     before.set_target(r"Saved to E:\NewGamePlus".into());
     let mut apps = card("apps", "Apps", true);
     apps.count = "34 found".into();
     apps.chips = s(&["Steam", "Discord", "Firefox"]);
     apps.more = "+31".into();
-    apps.note = "32 via winget · ".into();
+    apps.note = "32 via winget".into();
     apps.warn = "2 need a manual install".into();
     let mut saves = card("saves", "Game saves", true);
     saves.count = "12 found".into();
@@ -129,8 +265,51 @@ pub fn fill(ui: &AppWindow) {
     ]));
     before.set_total(r"Everything goes to E:\NewGamePlus".into());
     before.set_can_continue(true);
+    let pv = |label: &str, detail: &str, kind: &str, admin: bool| PreviewRow {
+        label: label.into(),
+        detail: detail.into(),
+        kind: kind.into(),
+        admin,
+    };
+    let section = |title: &str, summary: &str, rows: Vec<PreviewRow>| PreviewSection {
+        title: title.into(),
+        summary: summary.into(),
+        rows: m(rows),
+        error: SharedString::new(),
+    };
+    before.set_preview(m(vec![
+        section(
+            "Backup drive",
+            "Check before you back up",
+            vec![pv(
+                "E: is encrypted",
+                "Save its BitLocker recovery key somewhere else, or the backup can't be opened after the reset.",
+                "warning",
+                false,
+            )],
+        ),
+        section(
+            "Apps",
+            "Saves a list of 34 apps",
+            vec![
+                pv("Steam", "Valve.Steam", "add", false),
+                pv("Discord", "Discord.Discord", "add", false),
+                pv("Firefox", "Mozilla.Firefox", "add", false),
+                pv("Example Studio 16", "Not in winget: install it yourself later", "manual", false),
+            ],
+        ),
+        section(
+            "Game saves",
+            "12 games, 3.4 GB",
+            vec![
+                pv("Elden Ring", "28 files · 412 MB", "add", false),
+                pv("Hades II", "212 files · 38 MB", "add", false),
+            ],
+        ),
+    ]));
 
     let ready = ui.global::<ReadyState>();
+    ready.set_has_backup(true);
     ready.set_summary(
         r"34 apps, 12 games, 3 folders, 4 settings (21.6 GB), saved to E:\NewGamePlus.".into(),
     );
@@ -143,6 +322,16 @@ pub fn fill(ui: &AppWindow) {
     ready.set_usb_account("Alex".into());
 
     let after = ui.global::<AfterState>();
+    after.set_can_run(true);
+    after.set_retry_count(1);
+    after.set_preview(m(vec![section(
+        "Reinstall apps",
+        "Installs 2 apps with winget",
+        vec![
+            pv("Steam", "Valve.Steam", "add", true),
+            pv("Discord", "Discord.Discord", "add", false),
+        ],
+    )]));
     after.set_backups(m(vec![BackupRow {
         path: r"E:\NewGamePlus".into(),
         summary: "34 apps (2 manual) · 12 games (3.4 GB)".into(),
@@ -220,10 +409,36 @@ pub fn fill(ui: &AppWindow) {
         rows: m(rows),
     };
     let debloat = ui.global::<DebloatState>();
+    debloat.set_can_run(true);
+    debloat.set_preview(m(vec![
+        section(
+            "Restore point",
+            "Made first, so Windows can go back to now",
+            vec![pv("System restore point", "\"Before NGplus\"", "add", true)],
+        ),
+        section(
+            "Remove apps",
+            "Removes 2 apps",
+            vec![
+                pv("Microsoft News", "Microsoft.BingNews", "remove", false),
+                pv("Clipchamp", "Clipchamp.Clipchamp", "remove", false),
+            ],
+        ),
+        section(
+            "Change settings",
+            "Changes 1 setting",
+            vec![pv(
+                "Turn off the advertising ID",
+                "DisabledByGroupPolicy not set → 1",
+                "change",
+                true,
+            )],
+        ),
+    ]));
     debloat.set_groups(m(vec![
         group(
             "Remove apps",
-            "6 of 7",
+            "6 of 7 ticked",
             "Store, App Installer, Windows Security and the Xbox parts games need are protected.",
             vec![
                 opt("Microsoft News", "", true, false),
@@ -240,7 +455,7 @@ pub fn fill(ui: &AppWindow) {
         ),
         group(
             "Privacy & ads",
-            "5 of 6",
+            "4 of 5 ticked",
             "On Home and Pro the lowest diagnostic data level is Required; Windows doesn't allow less.",
             vec![
                 opt("Turn off the advertising ID", "DisabledByGroupPolicy not set → 1", true, true),
@@ -253,7 +468,7 @@ pub fn fill(ui: &AppWindow) {
         ),
         group(
             "Performance",
-            "1 of 2",
+            "1 of 2 ticked",
             "The power plan is left alone on laptops, to save battery.",
             vec![
                 opt("High performance power plan", "Balanced → High performance", true, false),
@@ -261,7 +476,7 @@ pub fn fill(ui: &AppWindow) {
             ],
         ),
     ]));
-    debloat.set_change_count(12);
+    debloat.set_change_count(11);
 
     let drivers = ui.global::<DriversState>();
     let hw = |label: &str, value: &str| HwRow {
@@ -327,6 +542,25 @@ pub fn fill(ui: &AppWindow) {
     app.set_health_warn(true);
 
     let health = ui.global::<HealthState>();
+    health.set_can_run(true);
+    health.set_action_title("Clean up".into());
+    health.set_action_subtitle(
+        "Only files are deleted, never the folders. Files in use are skipped.".into(),
+    );
+    health.set_done_title("Cleaned up".into());
+    health.set_preview(m(vec![section(
+        "Clean up",
+        "Frees 4.3 GB",
+        vec![
+            pv("Temp files", "3.1 GB · 4210 files", "remove", false),
+            pv(
+                "DirectX shader cache",
+                "640 MB · 188 files",
+                "remove",
+                false,
+            ),
+        ],
+    )]));
     let hr = |label: &str, detail: &str, action: &str| HealthRow {
         label: label.into(),
         detail: detail.into(),
@@ -404,7 +638,7 @@ pub fn fill(ui: &AppWindow) {
 
     let settings = ui.global::<SettingsState>();
     settings.set_prereleases(true);
-    settings.set_update_status("v0.14.0 is available.".into());
+    settings.set_update_status("v0.99.0 is available.".into());
     settings.set_notes_title("What's new".into());
     settings.set_notes("Added: the weekly PC Health check.".into());
     let pr = |name: &str, place: &str, active: bool| ProfileRow {
@@ -430,14 +664,6 @@ pub fn fill(ui: &AppWindow) {
         cr(
             "Windows Package Manager",
             "winget, which reinstalls your apps (Microsoft, MIT)",
-        ),
-        cr(
-            "Inter",
-            "Body font by Rasmus Andersson (SIL Open Font License)",
-        ),
-        cr(
-            "Space Grotesk",
-            "Heading font by Florian Karsten (SIL Open Font License)",
         ),
         cr(
             "Rust",

@@ -139,6 +139,9 @@ pub fn check(settings: &mut Settings, force: bool) -> Result<Option<Release>> {
         return Ok(None);
     }
     let releases = fetch_releases()?;
+    // GitHub can take seconds to answer. Anything saved meanwhile (a backup
+    // that finished, a folder added) must not be undone by an old copy.
+    *settings = Settings::load();
     settings.last_update_check = Some(now.to_rfc3339());
     if let Err(e) = settings.save() {
         tracing::warn!(%e, "could not save the update check time");

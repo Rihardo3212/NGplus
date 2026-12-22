@@ -37,6 +37,20 @@ pub struct Settings {
     pub left_out: LeftOut,
     /// Talon, the optional outside debloater (see [`crate::talon`]).
     pub talon: TalonSettings,
+    /// Light or dark, or whatever Windows uses.
+    pub appearance: Appearance,
+}
+
+/// How the window looks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    Light,
+    Dark,
+    /// Like Windows. Also for a name a newer version wrote.
+    #[default]
+    #[serde(other)]
+    System,
 }
 
 /// Where Talon is and what it should do.
@@ -86,6 +100,7 @@ impl Default for Settings {
             extra_folders: Vec::new(),
             left_out: LeftOut::default(),
             talon: TalonSettings::default(),
+            appearance: Appearance::default(),
         }
     }
 }
@@ -266,6 +281,22 @@ mod tests {
         let s: Settings = toml::from_str(r"last_backup = 'D:\NewGamePlus'").unwrap();
         assert!(s.check_for_updates);
         assert_eq!(s.last_backup.as_deref(), Some(r"D:\NewGamePlus"));
+        assert_eq!(s.appearance, Appearance::System);
+    }
+
+    #[test]
+    fn appearance_survives_and_unknown_ones_follow_windows() {
+        let s = Settings {
+            appearance: Appearance::Dark,
+            ..Default::default()
+        };
+        let text = toml::to_string(&s).unwrap();
+        assert!(text.contains("appearance = \"dark\""), "{text}");
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
+        // One bad value must not throw away the rest of the settings.
+        let s: Settings = toml::from_str("last_backup = 'D:/x'\nappearance = \"sepia\"").unwrap();
+        assert_eq!(s.appearance, Appearance::System);
+        assert_eq!(s.last_backup.as_deref(), Some("D:/x"));
     }
 
     #[test]

@@ -2954,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "ngplus"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2978,7 +2978,7 @@ dependencies = [
 
 [[package]]
 name = "ngplus-core"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "chrono",
  "globset",
@@ -2992,6 +2992,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+ "unicode-width",
  "ureq",
  "walkdir",
  "windows-sys 0.61.2",

@@ -1,17 +1,17 @@
 import { ComboBox, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Icon, IconPaths } from "icons.slint";
-import { BusyLine, Card, CardTitle, Check, Chip, Footer, JobView, LinkButton, MutedText, Notice, PageHeader, PreviewList, PrimaryButton, SecondaryButton } from "components.slint";
+import { ActionBar, BlockMeter, BusyLine, Card, CardTitle, Check, Chip, Divider, JobBar, JobView, LinkButton, MutedText, Notice, Page, PageHeader, PreviewBar, PreviewList, PrimaryButton, SmallText } from "components.slint";
 import { CategoryCard, CheckRow, DriveRow, PreviewSection } from "state.slint";
-import { ReadyView } from "ready.slint";
 
 export global BeforeState {
-    // 0 = location + choose, 1 = preview, 2 = backing up / done, 3 = ready to reset
+    // 0 = choose, 1 = preview, 2 = backing up / done
     in-out property <int> stage;
     in-out property <[DriveRow]> drives;
     in-out property <[string]> drive-names;
     in-out property <int> drive-index: -1;
     in-out property <string> target;
+    // How full the chosen drive is (0..1); below 0 when unknown.
+    in-out property <float> drive-used: -1;
     // Just the backup folder, e.g. "D:\NewGamePlus".
     in-out property <string> backup-path;
     in-out property <string> location-error;
@@ -24,6 +24,8 @@ export global BeforeState {
     in-out property <bool> scanning;
     in-out property <bool> preparing;
     in-out property <[PreviewSection]> preview;
+    // Something in the preview can run.
+    in-out property <bool> can-run;
     in-out property <bool> can-continue;
     callback refresh();
     callback select-drive(int);
@@ -56,10 +58,9 @@ component ItemRow inherits HorizontalLayout {
         }
     }
 
-    Text {
+    SmallText {
         text: root.item.detail;
         color: root.item.warn ? Theme.warning : Theme.text-muted;
-        font-size: Theme.font-size-small;
         horizontal-alignment: right;
         vertical-alignment: center;
         // Only the warnings wrap; sizes stay on one line.
@@ -68,7 +69,8 @@ component ItemRow inherits HorizontalLayout {
     }
 }
 
-component CategoryView inherits Card {
+// One kind of thing to save: apps, game saves, folders or settings.
+component CategoryView inherits VerticalLayout {
     in property <CategoryCard> card;
     in property <[CheckRow]> rows;
     callback toggled;
@@ -77,44 +79,47 @@ component CategoryView inherits Card {
     callback set-open(bool);
     callback set-all(bool);
 
-    VerticalLayout {
-        padding: Theme.card-padding;
-        spacing: 14px;
-        alignment: start;
+    padding-top: 14px;
+    padding-bottom: 16px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 8px;
 
-        HorizontalLayout {
-            spacing: 12px;
-            Check {
-                horizontal-stretch: 1;
-                text: root.card.title;
-                checked: root.card.checked && root.card.available;
-                enabled: root.card.available && root.card.error == "";
-                font-size: 18px;
-                font-weight: 600;
-                toggled => {
-                    root.toggled();
-                }
-            }
-
-            Text {
-                text: root.card.count;
-                color: Theme.text-muted;
-                font-size: Theme.font-size-small;
-                vertical-alignment: center;
+    HorizontalLayout {
+        spacing: 12px;
+        Check {
+            horizontal-stretch: 1;
+            text: root.card.title;
+            checked: root.card.checked && root.card.available;
+            enabled: root.card.available && root.card.error == "";
+            font-size: 16px;
+            font-weight: 600;
+            toggled => {
+                root.toggled();
             }
         }
 
-        if !root.card.available: MutedText {
+        SmallText {
+            text: root.card.count;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+
+    // Everything below lines up with the title, not with its box.
+    VerticalLayout {
+        padding-left: 28px;
+        spacing: 8px;
+
+        if !root.card.available: SmallText {
             text: @tr("Coming in a later update.");
         }
         if root.card.available && root.card.busy: BusyLine {
             text: @tr("Looking…");
         }
-        if root.card.error != "": Text {
+        if root.card.error != "": SmallText {
             text: root.card.error;
             color: Theme.danger;
-            wrap: word-wrap;
-            font-size: Theme.font-size-small;
         }
 
         // Clipped, so long names never make the card wider than the window.
@@ -124,6 +129,7 @@ component CategoryView inherits Card {
             height: chip-row.preferred-height;
             clip: true;
             chip-row := HorizontalLayout {
+                x: 0;
                 spacing: 6px;
                 alignment: start;
                 for chip in root.card.chips: Chip {
@@ -136,34 +142,23 @@ component CategoryView inherits Card {
             }
         }
 
-        if root.card.key != "folders" && root.card.can-open && root.card.checked: HorizontalLayout {
-            spacing: 4px;
-            LinkButton {
-                text: root.card.open ? @tr("Hide the list") : @tr("Choose what to keep");
-                accessible-label: "choose " + root.card.key;
-                clicked => {
-                    root.set-open(!root.card.open);
+        if root.card.key == "folders" && root.card.available: VerticalLayout {
+            for row[i] in root.rows: ItemRow {
+                item: row;
+                toggled => {
+                    root.toggle-row(i);
                 }
             }
+        }
 
-            Rectangle {
-                horizontal-stretch: 1;
-            }
+        if root.card.note != "": SmallText {
+            text: root.card.note;
+        }
 
-            if root.card.open: LinkButton {
-                text: @tr("All");
-                accessible-label: root.card.key + " all";
-                clicked => {
-                    root.set-all(true);
-                }
-            }
-            if root.card.open: LinkButton {
-                text: @tr("None");
-                accessible-label: root.card.key + " none";
-                clicked => {
-                    root.set-all(false);
-                }
-            }
+        // Warnings get their own line, so a long one isn't squeezed next to the note.
+        if root.card.warn != "": SmallText {
+            text: root.card.warn;
+            color: Theme.warning;
         }
 
         // Long lists (dozens of games) scroll inside a box of their own,
@@ -176,7 +171,7 @@ component CategoryView inherits Card {
                 VerticalLayout {
                     padding: 6px;
                     padding-left: 10px;
-                    padding-right: 10px;
+                    padding-right: 14px;
                     spacing: 4px;
                     for row[i] in root.rows: ItemRow {
                         item: row;
@@ -188,112 +183,58 @@ component CategoryView inherits Card {
             }
         }
 
-        if root.card.key == "folders" && root.card.available: VerticalLayout {
-            spacing: 6px;
-            for row[i] in root.rows: ItemRow {
-                item: row;
-                toggled => {
-                    root.toggle-row(i);
-                }
-            }
-            HorizontalLayout {
-                alignment: start;
-                LinkButton {
-                    text: @tr("+ Add folder");
-                    clicked => {
-                        root.add-folder();
-                    }
+        if root.card.key == "folders" && root.card.available: HorizontalLayout {
+            alignment: start;
+            LinkButton {
+                text: @tr("Add a folder…");
+                clicked => {
+                    root.add-folder();
                 }
             }
         }
 
-        if root.card.note != "": Text {
-            text: root.card.note;
-            color: Theme.text-muted;
-            font-size: Theme.font-size-small;
-            wrap: word-wrap;
-        }
+        if root.card.key != "folders" && root.card.can-open && root.card.checked: HorizontalLayout {
+            spacing: 18px;
+            LinkButton {
+                text: root.card.open ? @tr("Hide the list") : @tr("Choose what to keep…");
+                label: @tr("{}: choose what to keep", root.card.title);
+                clicked => {
+                    root.set-open(!root.card.open);
+                }
+            }
 
-        // Warnings get their own line, so a long one isn't squeezed next to the note.
-        if root.card.warn != "": Text {
-            text: root.card.warn;
-            color: Theme.warning;
-            font-size: Theme.font-size-small;
-            wrap: word-wrap;
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            if root.card.open: LinkButton {
+                text: @tr("All");
+                label: @tr("{}: all", root.card.title);
+                clicked => {
+                    root.set-all(true);
+                }
+            }
+            if root.card.open: LinkButton {
+                text: @tr("None");
+                label: @tr("{}: none", root.card.title);
+                clicked => {
+                    root.set-all(false);
+                }
+            }
         }
     }
 }
 
-export component BeforeScreen inherits VerticalLayout {
-    callback go-home;
-    // In a small window "Saved to …" goes on its own line under the drive,
-    // so the drive's name isn't cut short.
-    property <bool> narrow: Theme.window-width < 1200px;
-    padding-top: 40px;
-    padding-bottom: 32px;
-    padding-left: 48px;
-    padding-right: 48px;
-    spacing: 24px;
+export component BeforeScreen inherits Page {
+    property <[string]> stages: [@tr("Choose"), @tr("Preview"), @tr("Back up")];
 
     if BeforeState.stage == 0: VerticalLayout {
-        spacing: 24px;
+        spacing: 20px;
         PageHeader {
-            eyebrow: @tr("BEFORE RESET");
-            title: @tr("Save your progress");
-            stages: [@tr("Location"), @tr("Choose"), @tr("Preview"), @tr("Back up")];
-            stage: BeforeState.drive-index < 0 ? 0 : 1;
-        }
-
-        Card {
-            VerticalLayout {
-                padding: 16px;
-                padding-left: 18px;
-                spacing: 8px;
-                HorizontalLayout {
-                    spacing: 16px;
-                    drive-label := Text {
-                        text: @tr("Backup drive");
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-
-                    ComboBox {
-                        horizontal-stretch: 1;
-                        model: BeforeState.drive-names;
-                        current-index: BeforeState.drive-index;
-                        selected => {
-                            BeforeState.select-drive(self.current-index);
-                        }
-                    }
-
-                    // "Saved to D:\NewGamePlus · updates the backup from
-                    // 2 days ago" can be long, so it wraps.
-                    if !root.narrow: Text {
-                        text: BeforeState.target;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-size-small;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    SecondaryButton {
-                        text: @tr("Refresh");
-                        clicked => {
-                            BeforeState.refresh();
-                        }
-                    }
-                }
-
-                // Lined up with the drive list above it.
-                if root.narrow && BeforeState.target != "": HorizontalLayout {
-                    padding-left: drive-label.preferred-width + 16px;
-                    Text {
-                        text: BeforeState.target;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-size-small;
-                        wrap: word-wrap;
-                    }
-                }
-            }
+            title: @tr("What do you want to keep?");
+            subtitle: @tr("The reset wipes the Windows drive. Everything ticked here is copied to another one first.");
+            stages: root.stages;
+            stage: 0;
         }
 
         if BeforeState.location-error != "": Notice {
@@ -301,66 +242,107 @@ export component BeforeScreen inherits VerticalLayout {
             title: BeforeState.location-error;
         }
 
-        GridLayout {
+        HorizontalLayout {
             spacing: Theme.card-gap;
-            for card[i] in BeforeState.categories: CategoryView {
-                row: i / 2;
-                col: mod(i, 2);
-                card: card;
-                rows: card.key == "folders" ? BeforeState.folders : card.key == "apps" ? BeforeState.apps : card.key == "saves" ? BeforeState.saves : BeforeState.settings;
-                toggled => {
-                    BeforeState.toggle-category(i);
-                }
-                add-folder => {
-                    BeforeState.add-folder();
-                }
-                toggle-row(index) => {
-                    if card.key == "folders" {
-                        BeforeState.toggle-folder(index);
-                    } else {
-                        BeforeState.toggle-item(card.key, index);
+
+            VerticalLayout {
+                horizontal-stretch: 5;
+                preferred-width: 250px;
+                alignment: start;
+                Card {
+                    VerticalLayout {
+                        for card[i] in BeforeState.categories: VerticalLayout {
+                            if i > 0: Divider { }
+                            CategoryView {
+                                card: card;
+                                rows: card.key == "folders" ? BeforeState.folders : card.key == "apps" ? BeforeState.apps : card.key == "saves" ? BeforeState.saves : BeforeState.settings;
+                                toggled => {
+                                    BeforeState.toggle-category(i);
+                                }
+                                add-folder => {
+                                    BeforeState.add-folder();
+                                }
+                                toggle-row(index) => {
+                                    if card.key == "folders" {
+                                        BeforeState.toggle-folder(index);
+                                    } else {
+                                        BeforeState.toggle-item(card.key, index);
+                                    }
+                                }
+                                set-open(open) => {
+                                    BeforeState.set-open(card.key, open);
+                                }
+                                set-all(on) => {
+                                    BeforeState.set-all(card.key, on);
+                                }
+                            }
+                        }
                     }
                 }
-                set-open(open) => {
-                    BeforeState.set-open(card.key, open);
-                }
-                set-all(on) => {
-                    BeforeState.set-all(card.key, on);
-                }
-            }
-        }
-
-        Rectangle {
-            vertical-stretch: 1;
-        }
-
-        Footer {
-            text: BeforeState.total;
-            SecondaryButton {
-                text: @tr("Back");
-                clicked => {
-                    root.go-home();
-                }
             }
 
-            PrimaryButton {
-                text: @tr("Preview backup");
-                enabled: BeforeState.can-continue && !BeforeState.scanning;
-                clicked => {
-                    BeforeState.make-preview();
+            VerticalLayout {
+                horizontal-stretch: 3;
+                preferred-width: 150px;
+                min-width: 250px;
+                alignment: start;
+                Card {
+                    VerticalLayout {
+                        padding: Theme.card-padding;
+                        padding-top: 14px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            CardTitle {
+                                horizontal-stretch: 1;
+                                text: @tr("Backup drive");
+                                vertical-alignment: center;
+                            }
+
+                            LinkButton {
+                                text: @tr("Refresh");
+                                label: @tr("Look for drives again");
+                                clicked => {
+                                    BeforeState.refresh();
+                                }
+                            }
+                        }
+
+                        // The drive's name can be long; it must not set how
+                        // narrow this column gets.
+                        ComboBox {
+                            min-width: 100px;
+                            preferred-width: 100px;
+                            model: BeforeState.drive-names;
+                            current-index <=> BeforeState.drive-index;
+                            accessible-label: @tr("Backup drive");
+                            selected => {
+                                BeforeState.select-drive(self.current-index);
+                            }
+                        }
+
+                        if BeforeState.drive-index >= 0 && BeforeState.drive-used >= 0: BlockMeter {
+                            value: BeforeState.drive-used;
+                            blocks: 20;
+                            thickness: 14px;
+                            label: @tr("Backup drive used");
+                        }
+
+                        SmallText {
+                            text: BeforeState.target != "" ? BeforeState.target : @tr("Pick a drive that stays out of the reset: a second one in this PC, or a USB drive.");
+                        }
+                    }
                 }
             }
         }
     }
 
     if BeforeState.stage == 1: VerticalLayout {
-        spacing: 24px;
+        spacing: 20px;
         PageHeader {
-            eyebrow: @tr("BEFORE RESET");
             title: @tr("Check what will be saved");
-            subtitle: @tr("Nothing has been copied yet. Everything goes to ") + BeforeState.backup-path + ".";
-            stages: [@tr("Location"), @tr("Choose"), @tr("Preview"), @tr("Back up")];
-            stage: 2;
+            subtitle: @tr("Nothing has been copied yet.");
+            stages: root.stages;
+            stage: 1;
         }
 
         if BeforeState.preparing: BusyLine {
@@ -370,47 +352,46 @@ export component BeforeScreen inherits VerticalLayout {
         PreviewList {
             sections: BeforeState.preview;
         }
+    }
 
-        Rectangle {
-            vertical-stretch: 1;
-        }
+    if BeforeState.stage == 2: JobView {
+        running-title: @tr("Saving your progress…");
+        done-title: @tr("Backup finished");
+        subtitle: BeforeState.target;
+    }
+}
 
-        Footer {
-            text: BeforeState.total;
-            SecondaryButton {
-                text: @tr("Back");
-                clicked => {
-                    BeforeState.stage = 0;
-                }
-            }
+export component BeforeBar inherits VerticalLayout {
+    vertical-stretch: 0;
 
-            PrimaryButton {
-                text: @tr("Back up now");
-                enabled: !BeforeState.preparing;
-                clicked => {
-                    BeforeState.run();
-                }
+    if BeforeState.stage == 0: ActionBar {
+        text: BeforeState.total;
+        PrimaryButton {
+            text: @tr("Preview backup");
+            enabled: BeforeState.can-continue && !BeforeState.scanning;
+            clicked => {
+                BeforeState.make-preview();
             }
         }
     }
 
-    if BeforeState.stage == 2: JobView {
-        eyebrow: @tr("BEFORE RESET");
-        running-title: @tr("Saving your progress…");
-        done-title: @tr("Backup finished");
-        subtitle: BeforeState.target;
+    if BeforeState.stage == 1: PreviewBar {
+        note: BeforeState.total;
+        run-text: @tr("Start backup");
+        preparing: BeforeState.preparing;
+        can-run: BeforeState.can-run;
+        back => {
+            BeforeState.stage = 0;
+        }
+        run => {
+            BeforeState.run();
+        }
+    }
+
+    if BeforeState.stage == 2: JobBar {
         finished-text: @tr("Continue");
         finished-clicked => {
             BeforeState.finished();
         }
     }
-
-    if BeforeState.stage == 3: ReadyView {
-        go-home => {
-            BeforeState.stage = 0;
-            root.go-home();
-        }
-    }
-
-    @children
 }

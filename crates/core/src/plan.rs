@@ -131,10 +131,19 @@ impl Step for FinishBackup {
         self.backup.write_manifest(&manifest)?;
 
         let target = self.exe_target();
+        let mut warnings = Vec::new();
         match std::env::current_exe() {
             Ok(exe) if !same_file(&exe, &target) => match std::fs::copy(&exe, &target) {
                 Ok(_) => ctx.log(format!("copied ngplus.exe to {}", target.display())),
-                Err(e) => ctx.log(format!("could not copy ngplus.exe: {e}")),
+                Err(e) => {
+                    ctx.log(format!("could not copy ngplus.exe: {e}"));
+                    // The rest of the backup is fine, but the next screen
+                    // tells people to start NGplus from here.
+                    warnings.push(format!(
+                        "NGplus itself wasn't copied into the backup ({e}). \
+                         After the reset, download it again from GitHub"
+                    ));
+                }
             },
             _ => {}
         }
@@ -144,10 +153,10 @@ impl Step for FinishBackup {
         if let Err(e) = settings.save() {
             ctx.log(format!("could not save settings: {e}"));
         }
-        Ok(StepReport::new(format!(
-            "Backup ready in {}",
-            self.backup.root().display()
-        )))
+        let mut report =
+            StepReport::new(format!("Backup ready in {}", self.backup.root().display()));
+        report.warnings = warnings;
+        Ok(report)
     }
 }
 

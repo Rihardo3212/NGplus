@@ -1,5 +1,5 @@
-//! "Before reset": pick a drive, choose what to save, preview, back up, then
-//! "Ready to reset".
+//! "Back up": pick a drive, choose what to save, preview, back up, then
+//! "Reset Windows".
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -92,10 +92,8 @@ struct Before {
     scanning: u8,
     scanned: bool,
     /// The last backup job finished with every step done (not cancelled,
-    /// nothing failed). Only then does "Ready to reset" say it's saved.
+    /// nothing failed). Only then does Continue lead to Reset Windows.
     backup_ok: bool,
-    /// Ready to reset was opened from Home: keep it when the screen opens.
-    keep_ready: bool,
 }
 
 /// What the saves scan found, for the card.
@@ -140,7 +138,6 @@ thread_local! {
         scanning: 0,
         scanned: false,
         backup_ok: false,
-        keep_ready: false,
     });
 }
 
@@ -150,6 +147,10 @@ fn with<R>(f: impl FnOnce(&mut Before) -> R) -> R {
 
 fn take<T>(slot: &Slot<T>) -> Option<T> {
     slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+fn is_empty<T>(slot: &Slot<T>) -> bool {
+    slot.lock().unwrap_or_else(|e| e.into_inner()).is_none()
 }
 
 fn put<T>(slot: &Slot<T>, value: T) {
@@ -257,12 +258,13 @@ pub fn init(ui: &AppWindow) {
         if let Some(ui) = weak.upgrade() {
             let (backup, ok) = with(|s| (s.backup.clone(), std::mem::take(&mut s.backup_ok)));
             match backup {
-                // Only a backup that finished in full leads to "Ready to
-                // reset — your progress is saved". After a cancel or a
+                // Only a backup that ran to the end leads to Reset Windows
+                // (which lists files it couldn't copy). After a cancel or a
                 // failure, go back to the start so it can be run again.
                 Some(b) if ok && b.exists() => {
-                    ui.global::<BeforeState>().set_stage(3);
-                    ready::enter(&ui, b);
+                    ui.global::<BeforeState>().set_stage(0);
+                    ready::on_enter(&ui, Some(b));
+                    ui.set_current_screen(crate::Screen::Ready);
                 }
                 Some(_) => {
                     ui.global::<BeforeState>().set_stage(0);
@@ -277,28 +279,9 @@ pub fn init(ui: &AppWindow) {
     });
 }
 
-/// Home's "Get ready to reset": shows Ready to reset for a backup that's
-/// already made, without backing up again.
-pub fn open_ready(ui: &AppWindow, backup: BackupDir) {
-    if jobrun::is_running(ui) {
-        return;
-    }
-    with(|s| s.keep_ready = true);
-    ui.global::<BeforeState>().set_stage(3);
-    ready::enter(ui, backup);
-    ui.set_current_screen(crate::Screen::BeforeReset);
-}
-
 /// Called when the screen is opened.
 pub fn on_enter(ui: &AppWindow) {
     let state = ui.global::<BeforeState>();
-    if state.get_stage() == 3 {
-        if with(|s| std::mem::take(&mut s.keep_ready)) {
-            return;
-        }
-        // Coming back after "Ready to reset": start over.
-        state.set_stage(0);
-    }
     if state.get_stage() != 0 {
         return;
     }
@@ -570,6 +553,7 @@ fn refresh_drives(ui: &AppWindow) {
                     with(|s| s.backup = None);
                     state.set_drive_index(-1);
                     state.set_target(SharedString::new());
+                    state.set_drive_used(-1.0);
                     state.set_backup_path(SharedString::new());
                     state.set_location_error(
                         "Plug in another drive or a USB stick for the backup. \
@@ -589,6 +573,7 @@ fn select_drive(ui: &AppWindow, index: usize) {
         return;
     };
     state.set_drive_index(index as i32);
+    state.set_drive_used(super::used(Some((drive.free, drive.size))));
     let backup = BackupDir::on_drive(&drive.letter);
     match check_location(&backup) {
         Ok(()) => {
@@ -983,7 +968,11 @@ fn apps_card(c: &mut crate::CategoryCard, s: &Before) {
             c.can_open = !s.apps_choices.is_empty();
             c.note = format!("{} via winget", names.len()).into();
             if manual > 0 {
-                c.warn = format!("{manual} need a manual install").into();
+                c.warn = if manual == 1 {
+                    "1 needs a manual install".into()
+                } else {
+                    format!("{manual} need a manual install").into()
+                };
             }
             if left > 0 {
                 add_warn(
@@ -1221,6 +1210,7 @@ fn make_preview(ui: &AppWindow) {
         (s.preview_gen, specs, s.folders_step.clone())
     });
     state.set_preview(model(Vec::new()));
+    state.set_can_run(false);
     state.set_stage(1);
     let Some(specs) = specs else {
         show_preview(ui);
@@ -1232,11 +1222,13 @@ fn make_preview(ui: &AppWindow) {
     std::thread::spawn(move || {
         let mut step = FoldersBackup::new(BackupDir::new("."), specs);
         let preview = step.preview().map_err(|e| e.to_string());
-        put(&slot, step);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let current = with(|s| {
                 let current = s.preview_gen == gen_;
                 if current {
+                    // The step goes with its preview: a slower, older one
+                    // must not replace the step of the preview shown.
+                    put(&slot, step);
                     s.folders_preview = Some(preview);
                 }
                 current
@@ -1256,11 +1248,13 @@ fn show_preview(ui: &AppWindow) {
         };
         let parts = chosen_parts(s);
         let mut out = Vec::new();
+        let mut can_run = false;
         let mut add = |part: Part, title: &str, p: &PreviewResult| {
             if parts.contains(&part)
                 && part_ok(s, part)
                 && let Some(p) = p
             {
+                can_run |= p.is_ok();
                 out.push(section(title, p));
             }
         };
@@ -1268,6 +1262,7 @@ fn show_preview(ui: &AppWindow) {
         add(Part::Saves, "Game saves", &s.saves_preview);
         add(Part::Folders, "Folders", &s.folders_preview);
         add(Part::Settings, "Settings", &s.settings_preview);
+        state.set_can_run(can_run);
         if parts.contains(&Part::Saves)
             && let Some(p) = &s.launchers_preview
         {
@@ -1350,6 +1345,15 @@ fn run(ui: &AppWindow) {
         let backup = s.backup.clone()?;
         let parts = chosen_parts(s);
         let wanted = |p: Part| parts.contains(&p) && part_ok(s, p);
+        // Look before taking any: a step taken and then dropped, because the
+        // next one isn't there, would be missing from the next try too.
+        let missing = (wanted(Part::Apps) && is_empty(&s.apps_step))
+            || (wanted(Part::Saves) && is_empty(&s.saves_step))
+            || (wanted(Part::Settings) && is_empty(&s.settings_step));
+        if missing {
+            s.scanned = false;
+            return None;
+        }
         let mut steps: Vec<Box<dyn Step>> = Vec::new();
         if wanted(Part::Apps) {
             let mut step = take(&s.apps_step)?;
@@ -1394,16 +1398,23 @@ fn run(ui: &AppWindow) {
         s.folder_info.clear();
         Some((steps, log))
     }) else {
+        // Look at the PC again rather than doing nothing.
+        tracing::warn!("the scan behind this backup is gone; scanning again");
+        ui.global::<BeforeState>().set_stage(0);
+        on_enter(ui);
         return;
     };
     ui.global::<BeforeState>().set_stage(2);
-    jobrun::start(ui, "before", steps, log, |ui, outcome| {
+    jobrun::start(ui, "before", "Backing up", steps, log, |ui, outcome| {
+        let problems = outcome.problems();
         tracing::info!(
             ok = outcome.all_ok(),
+            problems = problems.len(),
             cancelled = outcome.cancelled,
             "backup finished"
         );
         with(|s| s.backup_ok = outcome.all_ok());
+        ready::set_problems(problems);
         refresh_home(ui);
     });
 }
@@ -1442,7 +1453,6 @@ mod tests {
             scanning: 0,
             scanned: false,
             backup_ok: false,
-            keep_ready: false,
         }
     }
 

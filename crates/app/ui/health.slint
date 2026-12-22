@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { BusyLine, Card, CardTitle, Check, Footer, JobView, MutedText, Notice, PageHeader, PreviewList, PrimaryButton, ProgressBar, SecondaryButton } from "components.slint";
+import { BlockMeter, BusyLine, Card, CardTitle, Check, Divider, JobBar, JobView, Notice, Page, PageHeader, PreviewBar, PreviewList, SecondaryButton, SmallText } from "components.slint";
 import { PreviewSection } from "state.slint";
 
 export struct HealthRow {
@@ -59,6 +59,8 @@ export global HealthState {
     in-out property <bool> weekly-on;
     in-out property <string> weekly-status;
     in-out property <[PreviewSection]> preview;
+    // Something in the preview can run.
+    in-out property <bool> can-run;
     callback refresh();
     callback snapshot();
     callback act(int, int);
@@ -73,66 +75,17 @@ export global HealthState {
     callback finished();
 }
 
-component Banner inherits Rectangle {
-    in property <string> title;
-    in property <string> text;
+component Banner inherits Notice {
     in property <string> action;
     callback clicked;
-    border-radius: Theme.radius-card;
-    border-width: 1px;
-    border-color: Theme.warning-border;
-    background: Theme.warning-tint;
-    HorizontalLayout {
-        padding-top: 16px;
-        padding-bottom: 16px;
-        padding-left: 20px;
-        padding-right: 20px;
-        spacing: 12px;
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 2px;
-            alignment: center;
-            Text {
-                text: root.title;
-                color: Theme.warning;
-                font-weight: 600;
-                wrap: word-wrap;
-            }
-
-            Text {
-                text: root.text;
-                color: #C9BFA8;
-                font-size: Theme.font-size-small;
-                wrap: word-wrap;
-            }
-        }
-
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                min-height: 40px;
-                min-width: label.preferred-width + 28px;
-                border-radius: Theme.radius-control;
-                background: touch.has-hover ? #F8C96E : Theme.warning;
-                accessible-role: button;
-                accessible-label: root.action;
-                accessible-action-default => {
-                    root.clicked();
-                }
-                label := Text {
-                    text: root.action;
-                    color: #231A05;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.clicked();
-                    }
-                }
+    kind: "warning";
+    VerticalLayout {
+        alignment: center;
+        SecondaryButton {
+            compact: true;
+            text: root.action;
+            clicked => {
+                root.clicked();
             }
         }
     }
@@ -143,8 +96,8 @@ component GroupCard inherits Card {
     in property <int> index;
     VerticalLayout {
         HorizontalLayout {
-            padding-top: 16px;
-            padding-bottom: 16px;
+            padding-top: 14px;
+            padding-bottom: 12px;
             padding-left: 20px;
             padding-right: 20px;
             spacing: 12px;
@@ -153,50 +106,41 @@ component GroupCard inherits Card {
                 text: root.group.title;
             }
 
-            Text {
+            SmallText {
                 text: root.group.count;
-                color: Theme.text-muted;
                 vertical-alignment: center;
             }
         }
 
         for row[r] in root.group.rows: VerticalLayout {
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
+            Divider { }
 
             HorizontalLayout {
-                padding-top: 12px;
-                padding-bottom: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
                 padding-left: 20px;
                 padding-right: 20px;
                 spacing: 12px;
                 VerticalLayout {
                     horizontal-stretch: 1;
-                    spacing: 2px;
                     alignment: center;
                     Text {
                         text: row.label;
                         color: Theme.text;
-                        font-weight: 600;
                         wrap: word-wrap;
                     }
 
-                    Text {
+                    SmallText {
                         text: row.detail;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-size-small;
-                        wrap: word-wrap;
                     }
                 }
 
                 if row.action != "": VerticalLayout {
                     alignment: center;
                     SecondaryButton {
+                        compact: true;
                         text: row.action;
-                        filled: true;
-                        accessible-label: @tr("{} {}", row.action, row.label);
+                        label: @tr("{} {}", row.action, row.label);
                         enabled: !HealthState.loading;
                         clicked => {
                             HealthState.act(root.index, r);
@@ -208,34 +152,103 @@ component GroupCard inherits Card {
     }
 }
 
-export component HealthScreen inherits VerticalLayout {
-    padding-top: 40px;
-    padding-bottom: 32px;
-    padding-left: 48px;
-    padding-right: 48px;
-    spacing: 24px;
+component DriveCard inherits Card {
+    outline: HealthState.low-disk ? Theme.warning-border : Theme.border;
+    VerticalLayout {
+        padding: Theme.card-padding;
+        padding-top: 16px;
+        spacing: 12px;
+        CardTitle {
+            text: @tr("Windows drive");
+        }
 
-    if HealthState.stage == 0: VerticalLayout {
-        spacing: 24px;
         HorizontalLayout {
-            spacing: 16px;
-            PageHeader {
-                horizontal-stretch: 1;
-                eyebrow: @tr("PC HEALTH");
-                title: HealthState.title;
-                subtitle: HealthState.subtitle;
-                stages: [];
-                stage: 0;
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: HealthState.disk-free;
+                color: HealthState.low-disk ? Theme.warning : Theme.text;
+                font-family: Theme.font-heading;
+                font-size: 30px;
+                font-weight: 600;
             }
 
             VerticalLayout {
                 alignment: end;
-                SecondaryButton {
-                    text: HealthState.has-baseline ? @tr("Take new snapshot") : @tr("Take a snapshot");
-                    enabled: !HealthState.loading;
-                    clicked => {
-                        HealthState.snapshot();
+                padding-bottom: 5px;
+                SmallText {
+                    text: HealthState.disk-total;
+                    wrap: no-wrap;
+                }
+            }
+        }
+
+        BlockMeter {
+            value: HealthState.disk-used;
+            blocks: 20;
+            thickness: 14px;
+            ink: HealthState.low-disk ? Theme.warning : Theme.accent-text;
+            label: @tr("Windows drive used");
+        }
+
+        if HealthState.low-disk: SmallText {
+            text: @tr("Space is low. Windows updates and games need room to work.");
+            color: Theme.warning;
+        }
+
+        Divider { }
+
+        CardTitle {
+            text: @tr("Cleanup");
+        }
+
+        VerticalLayout {
+            for row[i] in HealthState.cleanup: HorizontalLayout {
+                spacing: 10px;
+                Check {
+                    horizontal-stretch: 1;
+                    text: row.label;
+                    checked: row.checked;
+                    enabled: row.enabled;
+                    box-size: 16px;
+                    toggled => {
+                        HealthState.toggle-clean(i);
                     }
+                }
+
+                SmallText {
+                    text: row.size;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                }
+            }
+        }
+
+        SmallText {
+            text: @tr("Only files are deleted, never the folders. Files in use are skipped.");
+        }
+
+        SecondaryButton {
+            text: HealthState.clean-label;
+            enabled: HealthState.clean-enabled && !HealthState.loading;
+            clicked => {
+                HealthState.clean();
+            }
+        }
+    }
+}
+
+export component HealthScreen inherits Page {
+    if HealthState.stage == 0: VerticalLayout {
+        spacing: 20px;
+        PageHeader {
+            title: HealthState.title;
+            subtitle: HealthState.subtitle;
+            SecondaryButton {
+                text: HealthState.has-baseline ? @tr("Take new snapshot") : @tr("Take a snapshot");
+                enabled: !HealthState.loading;
+                clicked => {
+                    HealthState.snapshot();
                 }
             }
         }
@@ -251,30 +264,12 @@ export component HealthScreen inherits VerticalLayout {
 
         HorizontalLayout {
             spacing: Theme.card-gap;
-            alignment: stretch;
 
             VerticalLayout {
-                horizontal-stretch: 3;
-                preferred-width: 300px;
-                spacing: 16px;
+                horizontal-stretch: 5;
+                preferred-width: 250px;
+                spacing: Theme.card-gap;
                 alignment: start;
-
-                if !HealthState.loading && !HealthState.has-baseline: Notice {
-                    kind: "info";
-                    title: @tr("No snapshot yet");
-                    text: @tr("Take a snapshot while the PC is the way you like it. Later, PC Health shows the startup apps, services, tasks and programs that were added since.");
-                }
-
-                if !HealthState.loading && HealthState.nothing-new: Notice {
-                    kind: "success";
-                    title: @tr("Nothing new since the snapshot");
-                    text: @tr("No new startup apps, services, scheduled tasks or programs.");
-                }
-
-                for group[g] in HealthState.groups: GroupCard {
-                    group: group;
-                    index: g;
-                }
 
                 if HealthState.apps-back != "": Banner {
                     title: HealthState.apps-back;
@@ -293,121 +288,53 @@ export component HealthScreen inherits VerticalLayout {
                         HealthState.reapply();
                     }
                 }
+
+                if !HealthState.loading && !HealthState.has-baseline: Notice {
+                    kind: "info";
+                    title: @tr("No snapshot yet");
+                    text: @tr("Take a snapshot while the PC is the way you like it. Later, PC Health shows the startup apps, services, tasks and programs that were added since.");
+                }
+
+                if !HealthState.loading && HealthState.nothing-new: Notice {
+                    kind: "success";
+                    title: @tr("Nothing new since the snapshot");
+                    text: @tr("No new startup apps, services, scheduled tasks or programs.");
+                }
+
+                for group[g] in HealthState.groups: GroupCard {
+                    group: group;
+                    index: g;
+                }
             }
 
             VerticalLayout {
-                horizontal-stretch: 2;
-                preferred-width: 200px;
-                min-width: 260px;
-                spacing: 16px;
+                horizontal-stretch: 3;
+                preferred-width: 150px;
+                min-width: 250px;
+                spacing: Theme.card-gap;
                 alignment: start;
 
-                Card {
-                    outline: HealthState.low-disk ? Theme.warning-border : Theme.border;
-                    VerticalLayout {
-                        padding: Theme.card-padding;
-                        spacing: 12px;
-                        CardTitle {
-                            text: @tr("Windows drive");
-                        }
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            Text {
-                                text: HealthState.disk-free;
-                                color: HealthState.low-disk ? Theme.warning : Theme.text;
-                                font-family: Theme.font-heading;
-                                font-size: 28px;
-                                font-weight: 700;
-                            }
-
-                            Text {
-                                text: HealthState.disk-total;
-                                color: Theme.text-muted;
-                                vertical-alignment: bottom;
-                            }
-                        }
-
-                        ProgressBar {
-                            value: HealthState.disk-used;
-                            thickness: 8px;
-                            accessible-role: progress-indicator;
-                            accessible-label: @tr("Windows drive used");
-                        }
-
-                        if HealthState.low-disk: Text {
-                            text: @tr("Space is low. Windows updates and games need room to work.");
-                            color: Theme.warning;
-                            font-size: Theme.font-size-small;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
+                DriveCard { }
 
                 Card {
                     VerticalLayout {
                         padding: Theme.card-padding;
-                        spacing: 12px;
-                        CardTitle {
-                            text: @tr("Cleanup");
-                        }
-
-                        for row[i] in HealthState.cleanup: HorizontalLayout {
-                            spacing: 10px;
-                            Check {
-                                horizontal-stretch: 1;
-                                text: row.label;
-                                checked: row.checked;
-                                enabled: row.enabled;
-                                box-size: 18px;
-                                toggled => {
-                                    HealthState.toggle-clean(i);
-                                }
-                            }
-
-                            Text {
-                                text: row.size;
-                                color: Theme.text-muted;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        MutedText {
-                            text: @tr("Only files are deleted, never the folders. Files in use are skipped.");
-                            font-size: Theme.font-size-small;
-                        }
-
-                        PrimaryButton {
-                            text: HealthState.clean-label;
-                            enabled: HealthState.clean-enabled && !HealthState.loading;
-                            clicked => {
-                                HealthState.clean();
-                            }
-                        }
-                    }
-                }
-
-                Card {
-                    VerticalLayout {
-                        padding: Theme.card-padding;
-                        spacing: 12px;
-                        CardTitle {
-                            text: @tr("Weekly check");
-                        }
-
-                        MutedText {
-                            text: HealthState.weekly-status;
-                            font-size: Theme.font-size-small;
-                        }
-
-                        SecondaryButton {
-                            text: HealthState.weekly-on ? @tr("Turn off") : @tr("Turn on");
-                            accessible-label: HealthState.weekly-on ? @tr("Turn off the weekly check") : @tr("Turn on the weekly check");
+                        padding-top: 14px;
+                        padding-bottom: 16px;
+                        spacing: 4px;
+                        Check {
+                            text: @tr("Check every week");
+                            label: HealthState.weekly-on ? @tr("Turn off the weekly check") : @tr("Turn on the weekly check");
+                            checked: HealthState.weekly-on;
                             enabled: !HealthState.loading;
-                            clicked => {
+                            font-weight: 600;
+                            toggled => {
                                 HealthState.weekly(!HealthState.weekly-on);
                             }
+                        }
+
+                        SmallText {
+                            text: HealthState.weekly-status;
                         }
                     }
                 }
@@ -415,16 +342,16 @@ export component HealthScreen inherits VerticalLayout {
                 if HealthState.history.length > 0: Card {
                     VerticalLayout {
                         padding: Theme.card-padding;
+                        padding-top: 16px;
                         spacing: 12px;
                         CardTitle {
-                            text: @tr("History");
+                            text: @tr("Changes you can undo");
                         }
 
                         for row[i] in HealthState.history: HorizontalLayout {
                             spacing: 10px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
-                                spacing: 2px;
                                 alignment: center;
                                 Text {
                                     text: row.what;
@@ -432,18 +359,17 @@ export component HealthScreen inherits VerticalLayout {
                                     wrap: word-wrap;
                                 }
 
-                                Text {
+                                SmallText {
                                     text: row.when;
-                                    color: Theme.text-muted;
-                                    font-size: Theme.font-size-small;
                                 }
                             }
 
                             VerticalLayout {
                                 alignment: center;
                                 SecondaryButton {
+                                    compact: true;
                                     text: @tr("Undo");
-                                    accessible-label: @tr("Undo {}", row.what);
+                                    label: @tr("Undo {}", row.what);
                                     clicked => {
                                         HealthState.undo(i);
                                     }
@@ -459,27 +385,15 @@ export component HealthScreen inherits VerticalLayout {
                         }
                     }
                 }
-
-                MutedText {
-                    text: @tr("Every action here is shown first, logged, and can be undone from the history.");
-                    font-size: Theme.font-size-small;
-                }
             }
-        }
-
-        Rectangle {
-            vertical-stretch: 1;
         }
     }
 
     if HealthState.stage == 1: VerticalLayout {
-        spacing: 24px;
+        spacing: 20px;
         PageHeader {
-            eyebrow: @tr("PC HEALTH");
             title: HealthState.action-title;
             subtitle: HealthState.action-subtitle;
-            stages: [@tr("Preview"), @tr("Apply")];
-            stage: 0;
         }
 
         if HealthState.preparing: BusyLine {
@@ -489,34 +403,30 @@ export component HealthScreen inherits VerticalLayout {
         PreviewList {
             sections: HealthState.preview;
         }
-
-        Rectangle {
-            vertical-stretch: 1;
-        }
-
-        Footer {
-            text: @tr("Steps with a shield ask Windows for admin permission once.");
-            SecondaryButton {
-                text: @tr("Back");
-                clicked => {
-                    HealthState.stage = 0;
-                }
-            }
-
-            PrimaryButton {
-                text: @tr("Go ahead");
-                enabled: !HealthState.preparing;
-                clicked => {
-                    HealthState.run();
-                }
-            }
-        }
     }
 
     if HealthState.stage == 2: JobView {
-        eyebrow: @tr("PC HEALTH");
         running-title: HealthState.action-title;
         done-title: HealthState.done-title;
+    }
+}
+
+export component HealthBar inherits VerticalLayout {
+    vertical-stretch: 0;
+
+    if HealthState.stage == 1: PreviewBar {
+        run-text: @tr("Go ahead");
+        preparing: HealthState.preparing;
+        can-run: HealthState.can-run;
+        back => {
+            HealthState.stage = 0;
+        }
+        run => {
+            HealthState.run();
+        }
+    }
+
+    if HealthState.stage == 2: JobBar {
         finished-text: @tr("Back to PC Health");
         finished-clicked => {
             HealthState.finished();

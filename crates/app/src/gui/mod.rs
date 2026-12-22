@@ -9,6 +9,7 @@ mod debloat;
 mod drivers;
 mod health;
 mod jobrun;
+mod pending;
 mod ready;
 mod settings;
 mod util;
@@ -28,7 +29,7 @@ thread_local! {
     /// The newest backup found on the drives, when the settings don't name
     /// one (after a reset, run from a fresh download). `None`: not looked yet.
     static FOUND: RefCell<Option<Option<BackupDir>>> = const { RefCell::new(None) };
-    /// The backup Home shows, for "Get ready to reset".
+    /// The backup Home shows; Reset Windows is about the same one.
     static HOME_BACKUP: RefCell<Option<BackupDir>> = const { RefCell::new(None) };
 }
 
@@ -51,13 +52,7 @@ pub fn run(open: Option<&str>) -> anyhow::Result<ExitCode> {
     app.set_version(format!("v{}", ngplus_core::VERSION).into());
     app.on_open_url(|url| open_url(&url));
     app.on_open_path(|path| open_url(&path));
-    let weak = ui.as_weak();
-    app.on_go_reset(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        if let Some(backup) = HOME_BACKUP.with_borrow(Clone::clone) {
-            before::open_ready(&ui, backup);
-        }
-    });
+    settings::apply_appearance(&ui, Settings::load().appearance);
 
     jobrun::init(&ui);
     before::init(&ui);
@@ -80,6 +75,7 @@ pub fn run(open: Option<&str>) -> anyhow::Result<ExitCode> {
         match screen {
             Screen::Home => refresh_home(&ui),
             Screen::BeforeReset => before::on_enter(&ui),
+            Screen::Ready => ready::on_enter(&ui, home_backup()),
             Screen::AfterReset => after::on_enter(&ui),
             Screen::Debloat => debloat::on_enter(&ui),
             Screen::Drivers => drivers::on_enter(&ui),
@@ -108,6 +104,11 @@ pub fn run(open: Option<&str>) -> anyhow::Result<ExitCode> {
     ui.run()?;
     tracing::info!("exiting");
     Ok(ExitCode::SUCCESS)
+}
+
+/// The backup Home shows, for Reset Windows.
+fn home_backup() -> Option<BackupDir> {
+    HOME_BACKUP.with_borrow(Clone::clone)
 }
 
 /// The window asks for more room than a small screen (1024x768, or a laptop
@@ -224,7 +225,7 @@ pub fn refresh_home(ui: &AppWindow) {
     health::fill_home(ui);
 }
 
-/// Home's Last backup card.
+/// The backup in Home's save slot.
 fn fill_backup(app: &AppState, last: Option<&(BackupDir, Manifest)>) {
     let count = |n: Option<usize>| n.map_or("–".to_string(), |n| n.to_string()).into();
     let Some((dir, m)) = last else {
@@ -337,6 +338,10 @@ fn find_backup(ui: &AppWindow) {
         let _ = weak.upgrade_in_event_loop(move |ui| {
             FOUND.with_borrow_mut(|f| *f = Some(newest));
             refresh_home(&ui);
+            // Reset Windows said "no backup" until now.
+            if ui.get_current_screen() == Screen::Ready {
+                ready::on_enter(&ui, home_backup());
+            }
         });
     });
 }

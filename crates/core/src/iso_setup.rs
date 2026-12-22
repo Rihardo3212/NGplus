@@ -448,7 +448,7 @@ impl Step for IsoSetupStep {
             Some(root) => items.push(PreviewItem::new(
                 ItemKind::Add,
                 root.join(SETUP_DIR).join("ngplus.exe").display().to_string(),
-                "copied to the new desktop during setup; opens After reset at the first sign-in",
+                "copied to the new desktop during setup; opens Restore at the first sign-in",
             )),
             None => items.push(PreviewItem::new(
                 ItemKind::Warning,
@@ -496,7 +496,7 @@ impl Step for IsoSetupStep {
             format!(
                 "don't delete or format anything. Your user folders are moved to \
                  {drive}\\Windows.old\\Users, not deleted; other folders in {drive}\\ stay where \
-                 they are. After reset can remove Windows.old once everything is back"
+                 they are. Restore can remove Windows.old once everything is back"
             ),
         ));
         items.push(PreviewItem::new(

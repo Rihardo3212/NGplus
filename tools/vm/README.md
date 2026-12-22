@@ -131,7 +131,7 @@ second DVD drive:
      page and no privacy ("Express settings") page; setup signs in to the
      local account from the ISO (`tester` by default, `-Account` changes it)
      without a password,
-   - `NGplus.exe` is on the desktop and NGplus opens on **After reset**
+   - `NGplus.exe` is on the desktop and NGplus opens on **Restore**
      right after the first sign-in,
    - it opens only once (not again after a restart).
 
@@ -147,7 +147,7 @@ second DVD drive:
 ## Test Reinstall from an ISO
 
 This is the route where Windows setup runs from a mounted ISO *inside*
-Windows (the "From an ISO" card on **Ready to reset**). NGplus puts the
+Windows (the "From an ISO" card on **Reset Windows**). NGplus puts the
 answer file in `C:\Windows\Panther\Unattend\Unattend.xml`, copies itself
 to the backup drive and starts `setup.exe /Unattend:` with that file.
 Run it inside the VM only; never on your own PC.
@@ -175,8 +175,8 @@ to keep" page.
 
    In the VM the disk shows up as `D:` (if not, give it that letter in
    Disk Management).
-2. Run `D:\ngplus.exe` and a small **Before reset** backup to `D:` (one
-   folder is enough) so it ends on **Ready to reset**. The ISO card finds
+2. Run `D:\ngplus.exe` and a small **Back up** backup to `D:` (one
+   folder is enough) so it ends on **Reset Windows**. The ISO card finds
    the ISO on `D:`.
 3. Type an account name (e.g. `tester`) and click **Reinstall from an
    ISO…**. Check the preview: it lists
@@ -221,7 +221,7 @@ to keep" page.
    NGplus's. These logs keep older installs' lines at the top, so look at
    the last matches. "SetupHost: Automation information not found" shows up
    even when the answer file was used.
-8. **Remove the old Windows.** On **After reset** the choice shows up last,
+8. **Remove the old Windows.** On **Restore** the choice shows up last,
    unticked. First make the restore fail on purpose: tick it, and make a
    step fail (for example, Hyper-V Manager > Settings > Network Adapter >
    Not connected, so the app installs fail). The last step must say it was

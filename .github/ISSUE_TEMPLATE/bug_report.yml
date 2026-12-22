@@ -21,7 +21,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open Before reset
+        1. Open Back up
         2. Pick drive D:
         3. ...
     validations:
@@ -32,11 +32,11 @@ body:
     attributes:
       label: Area
       options:
-        - Before reset (backup)
-        - After reset (restore)
+        - Back up
+        - Restore
         - Debloat & Optimize
         - PC Health
-        - Ready to reset guide
+        - Reset Windows
         - Updater
         - Other / not sure
     validations:

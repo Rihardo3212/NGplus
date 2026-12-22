@@ -306,7 +306,7 @@ impl Step for PrepareUsbStep {
         items.push(PreviewItem::new(
             ItemKind::Add,
             format!("{SETUP_DIR}\\ngplus.exe"),
-            "copied to the desktop during setup; opens After reset at the first sign-in",
+            "copied to the desktop during setup; opens Restore at the first sign-in",
         ));
         items.push(PreviewItem::new(
             ItemKind::Info,

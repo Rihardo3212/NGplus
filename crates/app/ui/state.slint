@@ -90,6 +90,7 @@ export struct InfoRow {
 
 // The job that is running or just finished (backup, restore, optimize ...).
 export global JobState {
+    // The page it belongs to: "before", "after", "debloat", "health".
     in-out property <string> owner;
     in-out property <string> title;
     in-out property <[StepRow]> steps;
@@ -97,6 +98,12 @@ export global JobState {
     in-out property <float> overall;
     in-out property <string> eta;
     in-out property <bool> running;
+    // A single step runs on its own (the setup USB, a driver app). It has no
+    // progress page, but nothing else may start meanwhile.
+    in-out property <string> busy;
+    out property <bool> locked: root.running || root.busy != "";
+    // The window was asked to close while something runs.
+    in-out property <bool> close-asked;
     in-out property <bool> finished;
     in-out property <bool> cancelled;
     in-out property <bool> cancel-requested;
@@ -106,6 +113,8 @@ export global JobState {
     in-out property <bool> reboot-needed;
     in-out property <bool> sign-out-needed;
     callback cancel();
+    // Stop after the current file or app, then close.
+    callback stop-and-close();
     callback open-url(string);
 }
 
@@ -122,9 +131,9 @@ export global AppState {
 
     // Home: back up (1) → reset Windows (2) → restore (3); 4 = all done.
     in-out property <int> reset-step: 1;
-    // The note under each of the three steps ("Done 2 days ago", "Next" ...).
+    // The note under each of the three steps in the sidebar ("Done 2 days ago", "Next" ...).
     in-out property <[string]> step-notes: ["", "", ""];
-    // Home's Last backup card; empty `backup-path` = no backup found.
+    // The backup Home shows; empty `backup-path` = no backup found.
     in-out property <string> backup-path;
     in-out property <string> backup-when;
     in-out property <string> backup-apps: "–";
@@ -149,8 +158,6 @@ export global AppState {
     in-out property <string> update-status;
     in-out property <string> toast;
     callback update-now();
-    // Home's "Reset Windows": opens Ready to reset for the last backup.
-    callback go-reset();
     callback show-notes();
     callback open-url(string);
     callback open-path(string);

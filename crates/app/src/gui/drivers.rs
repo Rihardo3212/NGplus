@@ -9,6 +9,7 @@ use ngplus_core::hardware::Hardware;
 use ngplus_core::job::{ItemKind, JobLog, Step, StepContext};
 use slint::{ComponentHandle, SharedString};
 
+use super::jobrun;
 use super::util::{model, strings};
 use crate::{AppWindow, DriverRow, DriversState, HwRow};
 
@@ -154,11 +155,15 @@ fn install_preview(ui: &AppWindow, id: &str) {
 }
 
 fn install_run(ui: &AppWindow) {
+    if jobrun::is_running(ui) {
+        return;
+    }
     let Some(mut step) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() else {
         return;
     };
     let state = ui.global::<DriversState>();
     state.set_install_stage(3);
+    jobrun::begin_busy(ui, &format!("Installing {}", state.get_install_title()));
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let log = JobLog::none();
@@ -169,7 +174,10 @@ fn install_run(ui: &AppWindow) {
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let ctx = StepContext::new(0, &tx, &cancel, &log);
         let result = step.run(&ctx);
+        // The admin helper only lives for one job.
+        ngplus_core::elevate::end_session();
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            jobrun::end_busy(&ui);
             let state = ui.global::<DriversState>();
             state.set_install_stage(0);
             match result {

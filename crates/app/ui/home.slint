@@ -1,239 +1,115 @@
 import { Theme } from "theme.slint";
-import { Icon, IconPaths } from "icons.slint";
-import { BusyLine, Card, LinkButton, MutedText, PrimaryButton, SecondaryButton } from "components.slint";
+import { BlockMeter, BusyLine, Card, CardTitle, Divider, LinkButton, MutedText, Notice, Page, PageTitle, PrimaryButton, SecondaryButton, SmallText } from "components.slint";
 import { Screen } from "sidebar.slint";
 import { AppState, HomeItem, InfoRow, JobState } from "state.slint";
 import { HealthState } from "health.slint";
 
-// Card heading with an optional note on the right.
-component CardHeader inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> note;
-    spacing: 12px;
-
-    Text {
-        text: root.title;
-        color: Theme.text-strong;
-        font-size: 15px;
-        font-weight: 600;
-        vertical-alignment: center;
-    }
-
-    Text {
-        horizontal-stretch: 1;
-        text: root.note;
-        color: Theme.text-muted;
-        font-size: Theme.font-size-small;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-}
-
-// One of the three reset steps: 0 = still to come, 1 = next, 2 = done.
-component StepBox inherits Rectangle {
-    in property <int> number;
-    in property <string> title;
-    in property <string> note;
-    in property <int> status;
-
-    horizontal-stretch: 1;
-    min-width: 0;
-    border-radius: 10px;
-    background: root.status == 1 ? Theme.surface-raised : Theme.sidebar;
-    border-width: root.status == 1 ? 2px : 1px;
-    border-color: root.status == 1 ? Theme.accent : Theme.border;
-    accessible-role: list-item;
-    accessible-label: root.title;
-    accessible-description: root.note;
-
-    VerticalLayout {
-        padding: 14px;
-        spacing: 4px;
-        alignment: start;
-
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 18px;
-                    height: 18px;
-                    border-radius: 9px;
-                    background: root.status == 2 ? Theme.accent : transparent;
-                    border-width: root.status == 2 ? 0 : 2px;
-                    border-color: root.status == 1 ? Theme.accent : Theme.border-control;
-
-                    if root.status == 2: Icon {
-                        icon: IconPaths.check;
-                        size: 12px;
-                        color: Theme.on-accent;
-                        thickness: 3px;
-                    }
-                    if root.status != 2: Text {
-                        text: root.number;
-                        color: root.status == 1 ? Theme.text-strong : Theme.text-muted;
-                        font-size: 10px;
-                        font-weight: 700;
-                    }
-                }
-            }
-
-            Text {
-                horizontal-stretch: 1;
-                text: root.title;
-                color: root.status == 0 ? Theme.text-nav : Theme.text-strong;
-                font-weight: 600;
-                wrap: word-wrap;
-            }
-        }
-
-        Text {
-            text: root.note;
-            color: root.status == 1 ? Theme.text : Theme.text-muted;
-            font-size: Theme.font-size-tiny;
-            wrap: word-wrap;
-        }
-    }
-}
-
-component ResetCard inherits Card {
-    callback navigate(Screen);
-
-    property <int> step: AppState.reset-step;
-
-    VerticalLayout {
-        padding: Theme.card-padding;
-        spacing: 18px;
-        alignment: start;
-
-        CardHeader {
-            title: @tr("Your reset");
-            note: root.step >= 4 ? @tr("All done") : @tr("Step {} of 3", root.step);
-        }
-
-        HorizontalLayout {
-            spacing: 10px;
-            StepBox {
-                number: 1;
-                title: @tr("Back up");
-                note: AppState.step-notes[0];
-                status: root.step > 1 ? 2 : 1;
-            }
-
-            StepBox {
-                number: 2;
-                title: @tr("Reset Windows");
-                note: AppState.step-notes[1];
-                status: root.step > 2 ? 2 : root.step == 2 ? 1 : 0;
-            }
-
-            StepBox {
-                number: 3;
-                title: @tr("Restore");
-                note: AppState.step-notes[2];
-                status: root.step > 3 ? 2 : root.step == 3 ? 1 : 0;
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: start;
-
-            if root.step <= 1: PrimaryButton {
-                text: @tr("Back up now");
-                clicked => { root.navigate(Screen.before-reset); }
-            }
-            if root.step == 2: PrimaryButton {
-                text: @tr("Get ready to reset");
-                clicked => { AppState.go-reset(); }
-            }
-            if root.step == 2: SecondaryButton {
-                text: @tr("Back up again");
-                clicked => { root.navigate(Screen.before-reset); }
-            }
-            if root.step == 3: PrimaryButton {
-                text: @tr("Restore now");
-                clicked => { root.navigate(Screen.after-reset); }
-            }
-            if root.step >= 3: SecondaryButton {
-                text: @tr("Debloat & Optimize");
-                clicked => { root.navigate(Screen.debloat); }
-            }
-            if root.step >= 4: SecondaryButton {
-                text: @tr("Back up again");
-                clicked => { root.navigate(Screen.before-reset); }
-            }
-        }
-    }
-}
-
+// "34 apps": a number on the save slot.
 component Count inherits VerticalLayout {
     in property <string> value;
     in property <string> label;
     // Equal columns, whatever the numbers' widths.
-    preferred-width: 1px;
+    preferred-width: 110px;
     horizontal-stretch: 1;
-    spacing: 2px;
 
     Text {
         text: root.value;
-        color: Theme.text-strong;
+        color: Theme.text;
         font-family: Theme.font-heading;
-        font-size: 22px;
-        font-weight: 700;
+        font-size: 34px;
+        font-weight: 600;
     }
 
-    Text {
+    SmallText {
         text: root.label;
-        color: Theme.text-muted;
-        font-size: Theme.font-size-tiny;
     }
 }
 
-// A thin bar with a line of text under it ("38 GB backup · 412 GB free on E:").
-component Meter inherits VerticalLayout {
-    in property <float> value;
+// What a backup holds, before there is one.
+component Kept inherits VerticalLayout {
+    in property <string> title;
     in property <string> text;
-    spacing: 6px;
-
-    if root.value >= 0: Rectangle {
-        height: 6px;
-        border-radius: 3px;
-        background: Theme.border;
-        clip: true;
-        Rectangle {
-            x: 0;
-            width: parent.width * clamp(root.value, 0, 1);
-            border-radius: 3px;
-            background: Theme.text-muted;
-        }
-    }
+    preferred-width: 1px;
+    horizontal-stretch: 1;
+    spacing: 2px;
+    alignment: start;
 
     Text {
+        text: root.title;
+        color: Theme.text;
+        font-weight: 600;
+        wrap: word-wrap;
+    }
+
+    SmallText {
         text: root.text;
-        color: Theme.text-muted;
-        font-size: Theme.font-size-tiny;
-        overflow: elide;
     }
 }
 
-component BackupCard inherits Card {
-    VerticalLayout {
-        padding: Theme.card-padding;
-        spacing: 14px;
+// The save slot: what is saved, where, and the one thing to do next.
+component SaveSlot inherits Card {
+    callback navigate(Screen);
 
-        CardHeader {
-            title: @tr("Last backup");
-            note: AppState.backup-path == "" ? @tr("None yet") : AppState.backup-when;
+    property <int> step: AppState.reset-step;
+    property <bool> saved: AppState.backup-path != "";
+    background: Theme.surface;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 26px;
+            padding-bottom: 22px;
+            spacing: 24px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                alignment: center;
+                PageTitle {
+                    text: root.step <= 1 ? @tr("Save your PC before you reset it")
+                        : root.step == 2 ? @tr("Saved. Ready to reset.")
+                        : root.step == 3 ? @tr("Fresh Windows. Load your save.")
+                        : @tr("Your PC is set up again");
+                }
+
+                MutedText {
+                    text: root.step <= 1 ? @tr("NGplus copies what you'd miss to another drive, then puts it back on the fresh Windows.")
+                        : root.step == 2 ? @tr("Your backup is safe on another drive. Reset Windows whenever you like.")
+                        : root.step == 3 ? @tr("Pick what to bring back. You see every change before it happens.")
+                        : @tr("Back up again before your next reset. The backup only copies what changed.");
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                if root.step <= 1: PrimaryButton {
+                    text: @tr("Back up now");
+                    clicked => { root.navigate(Screen.before-reset); }
+                }
+                if root.step == 2: PrimaryButton {
+                    text: @tr("Get ready to reset");
+                    clicked => { root.navigate(Screen.ready); }
+                }
+                if root.step == 3: PrimaryButton {
+                    text: @tr("Restore now");
+                    clicked => { root.navigate(Screen.after-reset); }
+                }
+                if root.step == 2 || root.step >= 4: SecondaryButton {
+                    text: @tr("Back up again");
+                    clicked => { root.navigate(Screen.before-reset); }
+                }
+            }
         }
 
-        GridLayout {
-            spacing-horizontal: 14px;
-            spacing-vertical: 10px;
-            Row {
+        Divider { }
+
+        if root.saved: VerticalLayout {
+            padding: 26px;
+            padding-top: 18px;
+            padding-bottom: 22px;
+            spacing: 18px;
+            HorizontalLayout {
+                spacing: 20px;
                 Count {
                     value: AppState.backup-apps;
                     label: @tr("apps");
@@ -243,9 +119,7 @@ component BackupCard inherits Card {
                     value: AppState.backup-games;
                     label: @tr("game saves");
                 }
-            }
 
-            Row {
                 Count {
                     value: AppState.backup-folders;
                     label: @tr("folders");
@@ -256,52 +130,56 @@ component BackupCard inherits Card {
                     label: @tr("settings");
                 }
             }
+
+            VerticalLayout {
+                spacing: 8px;
+                if AppState.backup-drive-used >= 0: BlockMeter {
+                    value: AppState.backup-drive-used;
+                    blocks: 48;
+                    thickness: 14px;
+                    label: @tr("Backup drive used");
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    SmallText {
+                        horizontal-stretch: 1;
+                        text: AppState.backup-path + (AppState.backup-when == "" ? "" : " · " + AppState.backup-when);
+                    }
+
+                    SmallText {
+                        horizontal-stretch: 1;
+                        text: AppState.backup-size;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
         }
 
-        Rectangle {
-            vertical-stretch: 1;
+        if !root.saved: HorizontalLayout {
+            padding: 26px;
+            padding-top: 20px;
+            padding-bottom: 24px;
+            spacing: 20px;
+            Kept {
+                title: @tr("Apps");
+                text: @tr("The list, so they install again by themselves");
+            }
+
+            Kept {
+                title: @tr("Game saves");
+                text: @tr("From Steam, Epic and hundreds of other places");
+            }
+
+            Kept {
+                title: @tr("Folders");
+                text: @tr("Documents, pictures and any you add");
+            }
+
+            Kept {
+                title: @tr("Settings");
+                text: @tr("Dark mode, taskbar, mouse and more");
+            }
         }
-
-        if AppState.backup-path == "": MutedText {
-            text: @tr("Back up to another drive before you reset.");
-            font-size: Theme.font-size-tiny;
-        }
-
-        if AppState.backup-path != "": Meter {
-            value: AppState.backup-drive-used;
-            text: AppState.backup-size;
-        }
-    }
-}
-
-// Compact outlined button for list rows.
-component RowButton inherits Rectangle {
-    in property <string> text;
-    in property <string> label;
-    callback clicked;
-
-    height: 32px;
-    min-width: txt.preferred-width + 28px;
-    border-radius: Theme.radius-control;
-    border-width: 1px;
-    border-color: Theme.border-control;
-    background: touch.has-hover ? Theme.surface-raised : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-
-    txt := Text {
-        text: root.text;
-        color: Theme.text;
-        font-size: Theme.font-size-small;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
     }
 }
 
@@ -310,19 +188,16 @@ component NewCard inherits Card {
 
     VerticalLayout {
         padding: Theme.card-padding;
-        spacing: 0;
+        padding-top: 16px;
+        alignment: start;
 
         HorizontalLayout {
-            padding-bottom: 8px;
+            padding-bottom: 10px;
             spacing: 12px;
-            Text {
+            CardTitle {
                 horizontal-stretch: 1;
-                text: @tr("New since your fresh install");
-                color: Theme.text-strong;
-                font-size: 15px;
-                font-weight: 600;
+                text: AppState.has-snapshot ? @tr("New since your snapshot") : @tr("Keep it like the first day");
                 vertical-alignment: center;
-                overflow: elide;
             }
 
             if AppState.health-count > 0: LinkButton {
@@ -331,40 +206,35 @@ component NewCard inherits Card {
             }
         }
 
-        for item in AppState.new-items: Rectangle {
-            Rectangle {
-                y: 0;
-                height: 1px;
-                background: Theme.border;
-            }
+        for item in AppState.new-items: VerticalLayout {
+            Divider { }
 
             HorizontalLayout {
-                padding-top: 10px;
-                padding-bottom: 10px;
+                padding-top: 9px;
+                padding-bottom: 9px;
                 spacing: 14px;
 
                 VerticalLayout {
                     horizontal-stretch: 1;
                     alignment: center;
-                    spacing: 2px;
                     Text {
                         text: item.label;
                         color: Theme.text;
-                        font-weight: 500;
                         overflow: elide;
                     }
 
                     Text {
                         text: item.detail;
                         color: Theme.text-muted;
-                        font-size: Theme.font-size-tiny;
+                        font-size: Theme.font-size-small;
                         overflow: elide;
                     }
                 }
 
                 if item.action != "": VerticalLayout {
                     alignment: center;
-                    RowButton {
+                    SecondaryButton {
+                        compact: true;
                         text: item.action;
                         label: item.action + " " + item.label;
                         clicked => {
@@ -382,55 +252,14 @@ component NewCard inherits Card {
             text: @tr("Checking what's new on this PC…");
         }
 
-        // Before the first snapshot: what PC Health will look at.
-        if !AppState.new-loading && !AppState.has-snapshot: VerticalLayout {
-            for watched in [
-                { title: @tr("Startup apps"), detail: @tr("Programs that start with Windows") },
-                { title: @tr("Background services"), detail: @tr("Services that start on their own") },
-                { title: @tr("Scheduled tasks"), detail: @tr("Tasks that run in the background, outside Windows' own") },
-                { title: @tr("Programs"), detail: @tr("Everything installed after the snapshot") },
-            ]: Rectangle {
-                Rectangle {
-                    y: 0;
-                    height: 1px;
-                    background: Theme.border;
-                }
-
-                VerticalLayout {
-                    padding-top: 10px;
-                    padding-bottom: 10px;
-                    spacing: 2px;
-                    Text {
-                        text: watched.title;
-                        color: Theme.text-nav;
-                        font-weight: 500;
-                    }
-
-                    Text {
-                        text: watched.detail;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-size-tiny;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-
         if !AppState.new-loading && AppState.new-items.length == 0: VerticalLayout {
-            spacing: 12px;
-            alignment: start;
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-
+            spacing: 14px;
             MutedText {
                 text: !AppState.has-snapshot
-                    ? @tr("PC Health takes a snapshot of your fresh PC, then lists anything new that crept in since.")
+                    ? @tr("PC Health takes a snapshot of your fresh PC. From then on it lists the startup apps, services, tasks and programs that crept in.")
                     : AppState.health-count > 0
                     ? @tr("Windows changed a few things back. See PC Health.")
-                    : @tr("Nothing new since your snapshot. Your PC still runs like the day you set it up.");
-                font-size: Theme.font-size-small;
+                    : @tr("Nothing. Your PC still runs like the day you set it up.");
             }
 
             HorizontalLayout {
@@ -441,227 +270,87 @@ component NewCard inherits Card {
                 }
             }
         }
-
-        Rectangle {
-            vertical-stretch: 1;
-        }
     }
 }
 
 component PcCard inherits Card {
-    callback navigate(Screen);
-
-    // Below 1200 px the card is too narrow for "PC Health" next to the count.
-    property <bool> narrow: Theme.window-width < 1200px;
-
     VerticalLayout {
         padding: Theme.card-padding;
-        spacing: 12px;
+        padding-top: 16px;
+        spacing: 10px;
+        alignment: start;
 
-        Text {
+        CardTitle {
             text: @tr("This PC");
-            color: Theme.text-strong;
-            font-size: 15px;
-            font-weight: 600;
+            min-height: 32px;
+            vertical-alignment: center;
         }
 
-        for row in AppState.pc-rows: HorizontalLayout {
-            spacing: 10px;
-            Text {
+        for row in AppState.pc-rows: VerticalLayout {
+            SmallText {
                 text: row.label;
-                color: Theme.text-muted;
             }
 
-            // Wraps rather than cuts: "AMD Radeon RX 78…" hides the model.
             Text {
-                horizontal-stretch: 1;
                 text: row.value;
                 color: Theme.text;
-                horizontal-alignment: right;
                 wrap: word-wrap;
             }
         }
 
-        if AppState.disk-text != "": Meter {
-            value: AppState.disk-used;
-            text: AppState.disk-text;
-        }
-
-        Rectangle {
-            vertical-stretch: 1;
-        }
-
-        if AppState.health-count > 0: Rectangle {
-            border-radius: 10px;
-            background: touch.has-hover ? Theme.border-control : Theme.surface-raised;
-            accessible-role: button;
-            accessible-label: @tr("{} things to check in PC Health", AppState.health-count);
-            accessible-action-default => { root.navigate(Screen.health); }
-            touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.navigate(Screen.health); }
-            }
-            HorizontalLayout {
-                padding: 12px;
-                spacing: 10px;
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 8px;
-                        height: 8px;
-                        border-radius: 4px;
-                        background: Theme.warning;
-                    }
-                }
-
-                Text {
-                    horizontal-stretch: 1;
-                    wrap: word-wrap;
-                    text: AppState.health-count == 1 ? @tr("1 thing to check") : @tr("{} things to check", AppState.health-count);
-                    color: Theme.text;
-                    font-size: Theme.font-size-small;
-                    font-weight: 600;
-                }
-
-                if !root.narrow: Text {
-                    text: @tr("PC Health");
-                    color: Theme.text-muted;
-                    font-size: Theme.font-size-small;
-                }
-            }
-        }
-    }
-}
-
-// Small notice in the header when a newer release is out (PLAN.md 5.10).
-component UpdatePill inherits HorizontalLayout {
-    spacing: 8px;
-    alignment: end;
-    vertical-stretch: 0;
-
-    if !AppState.update-busy: LinkButton {
-        text: @tr("What's new");
-        clicked => { AppState.show-notes(); }
-    }
-
-    Rectangle {
-        height: 44px;
-        border-radius: Theme.control-height / 2;
-        border-width: 1px;
-        border-color: Theme.border-control;
-        background: Theme.surface;
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 4px;
+        if AppState.disk-text != "": VerticalLayout {
             padding-top: 4px;
-            padding-bottom: 4px;
-            spacing: 12px;
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 4px;
-                    background: Theme.accent;
-                }
+            spacing: 6px;
+            if AppState.disk-used >= 0: BlockMeter {
+                value: AppState.disk-used;
+                blocks: 20;
+                thickness: 10px;
+                label: @tr("Windows drive used");
             }
-
-            Text {
-                text: AppState.update-busy ? AppState.update-status : AppState.update-status != "" ? AppState.update-status : @tr("{} is out", AppState.update-version);
-                color: Theme.text;
-                font-size: Theme.font-size-small;
-                vertical-alignment: center;
-            }
-
-            Rectangle {
-                min-width: update-text.preferred-width + 28px;
-                height: 34px;
-                border-radius: 17px;
-                background: !update-touch.enabled ? Theme.surface-raised : update-touch.has-hover ? Theme.accent-hover : Theme.accent;
-                accessible-role: button;
-                accessible-label: @tr("Update");
-                accessible-enabled: update-touch.enabled;
-                accessible-action-default => {
-                    if update-touch.enabled {
-                        AppState.update-now();
-                    }
-                }
-                update-text := Text {
-                    text: @tr("Update");
-                    color: update-touch.enabled ? Theme.on-accent : Theme.text-muted;
-                    font-size: Theme.font-size-small;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                update-touch := TouchArea {
-                    enabled: !AppState.update-busy && !JobState.running;
-                    mouse-cursor: pointer;
-                    clicked => { AppState.update-now(); }
-                }
+            SmallText {
+                text: AppState.disk-text;
             }
         }
     }
 }
 
-export component HomeScreen inherits VerticalLayout {
+export component HomeScreen inherits Page {
     callback navigate(Screen);
 
-    padding-top: 36px;
-    padding-bottom: 40px;
-    padding-left: 40px;
-    padding-right: 40px;
-    spacing: Theme.card-gap;
+    // A newer release is out (PLAN.md 5.10).
+    if AppState.update-available: Notice {
+        title: AppState.update-status != "" ? AppState.update-status : @tr("NGplus {} is out", AppState.update-version);
+        HorizontalLayout {
+            spacing: 18px;
+            if !AppState.update-busy: LinkButton {
+                text: @tr("What's new");
+                clicked => { AppState.show-notes(); }
+            }
+            SecondaryButton {
+                compact: true;
+                text: @tr("Update");
+                enabled: !AppState.update-busy && !JobState.locked;
+                clicked => { AppState.update-now(); }
+            }
+        }
+    }
+
+    SaveSlot {
+        navigate(screen) => { root.navigate(screen); }
+    }
 
     HorizontalLayout {
-        vertical-stretch: 0;
-        padding-bottom: 4px;
-        spacing: 20px;
-
-        Text {
-            horizontal-stretch: 1;
-            text: @tr("Fresh Windows. Keep your progress.");
-            color: Theme.text-strong;
-            font-family: Theme.font-heading;
-            font-size: 28px;
-            font-weight: 700;
-            vertical-alignment: center;
-            wrap: word-wrap;
-        }
-
-        if AppState.update-available: VerticalLayout {
-            alignment: center;
-            UpdatePill { }
-        }
-    }
-
-    top := HorizontalLayout {
-        vertical-stretch: 0;
         spacing: Theme.card-gap;
-        ResetCard {
-            width: (top.width - Theme.card-gap) * 0.63;
+        NewCard {
+            horizontal-stretch: 5;
+            preferred-width: 250px;
             navigate(screen) => { root.navigate(screen); }
         }
 
-        BackupCard {
-            horizontal-stretch: 1;
-        }
-    }
-
-    bottom := HorizontalLayout {
-        vertical-stretch: 1;
-        spacing: Theme.card-gap;
-        // As tall as the cards' content needs (the page scrolls then), so
-        // "Set up PC Health" isn't cut off on a 768 px screen.
-        min-height: max(320px, new-card.min-height, pc-card.min-height);
-        new-card := NewCard {
-            width: (bottom.width - Theme.card-gap) * 0.63;
-            navigate(screen) => { root.navigate(screen); }
-        }
-
-        pc-card := PcCard {
-            horizontal-stretch: 1;
-            navigate(screen) => { root.navigate(screen); }
+        PcCard {
+            horizontal-stretch: 3;
+            preferred-width: 150px;
+            min-width: 230px;
         }
     }
 }

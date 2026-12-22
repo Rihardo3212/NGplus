@@ -1,6 +1,5 @@
 import { Theme } from "theme.slint";
-import { Icon, IconPaths } from "icons.slint";
-import { BusyLine, Card, CardTitle, Check, Footer, JobView, LinkButton, MutedText, Notice, PageHeader, PreviewList, PrimaryButton, SecondaryButton } from "components.slint";
+import { ActionBar, BusyLine, Card, CardTitle, Check, Divider, JobBar, JobView, LinkButton, MutedText, Notice, Page, PageHeader, Pressable, PreviewBar, PreviewList, PrimaryButton, SecondaryButton, Segmented, SmallText } from "components.slint";
 import { BackupRow, CategoryCard, CheckRow, PreviewSection } from "state.slint";
 
 export global AfterState {
@@ -9,6 +8,8 @@ export global AfterState {
     in-out property <[BackupRow]> backups;
     in-out property <int> backup-index: -1;
     in-out property <bool> searching;
+    // Reading the picked backup.
+    in-out property <bool> opening;
     in-out property <string> error;
     in-out property <string> source;
     in-out property <[CategoryCard]> categories;
@@ -21,6 +22,8 @@ export global AfterState {
     in-out property <int> preset-index: 1;
     in-out property <bool> preparing;
     in-out property <[PreviewSection]> preview;
+    // Something in the preview can run.
+    in-out property <bool> can-run;
     in-out property <[CheckRow]> folders;
     in-out property <bool> keep-both;
     // "C:Windows.old" when the old install is still there.
@@ -49,35 +52,31 @@ export global AfterState {
     callback retry();
 }
 
-component BackupChoice inherits Rectangle {
+// One save slot to load.
+component BackupChoice inherits Pressable {
     in property <BackupRow> data;
     in property <bool> selected;
-    callback clicked;
+    label: root.data.path;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
     border-radius: Theme.radius-card;
     border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Theme.accent : touch.has-hover ? Theme.border-control : Theme.border;
-    background: root.selected ? Theme.accent-tint : Theme.surface;
-    accessible-role: button;
-    accessible-label: root.data.path;
-    accessible-action-default => {
-        root.clicked();
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
+    border-color: root.selected ? Theme.accent-text : root.hovered ? Theme.border-control : Theme.border;
+    background: root.selected ? Theme.accent-tint : root.hovered ? Theme.surface-hover : Theme.surface;
 
     HorizontalLayout {
         padding: 18px;
-        spacing: 14px;
+        spacing: 16px;
         VerticalLayout {
             alignment: center;
-            Icon {
-                icon: IconPaths.upload;
-                color: Theme.accent;
-                size: 22px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                border-width: root.selected ? 5.5px : 1.5px;
+                border-color: root.selected ? Theme.accent-text : Theme.border-control;
+                background: Theme.surface;
             }
         }
 
@@ -87,53 +86,253 @@ component BackupChoice inherits Rectangle {
             Text {
                 text: root.data.path;
                 font-weight: 600;
-                font-size: 15px;
+                font-size: 16px;
                 color: Theme.text;
                 // A folder picked with Browse can be a long path.
                 wrap: word-wrap;
             }
 
-            Text {
+            MutedText {
                 text: root.data.summary;
-                color: Theme.text-muted;
-                wrap: word-wrap;
             }
         }
 
         VerticalLayout {
             alignment: center;
-            spacing: 2px;
+            spacing: 4px;
             Text {
                 text: root.data.when;
                 color: Theme.text;
                 horizontal-alignment: right;
             }
 
-            Text {
+            SmallText {
                 text: root.data.pc;
-                color: Theme.text-muted;
-                font-size: Theme.font-size-small;
                 horizontal-alignment: right;
+                wrap: no-wrap;
             }
         }
     }
 }
 
-export component AfterScreen inherits VerticalLayout {
-    callback go-home;
-    padding-top: 40px;
-    padding-bottom: 32px;
-    padding-left: 48px;
-    padding-right: 48px;
-    spacing: 24px;
+component PartView inherits VerticalLayout {
+    in property <CategoryCard> card;
+    callback toggled;
+
+    padding-top: 13px;
+    padding-bottom: 14px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 4px;
+
+    HorizontalLayout {
+        spacing: 12px;
+        Check {
+            horizontal-stretch: 1;
+            text: root.card.title;
+            checked: root.card.checked && root.card.available;
+            enabled: root.card.available && root.card.error == "";
+            font-weight: 600;
+            font-size: 15px;
+            toggled => {
+                root.toggled();
+            }
+        }
+
+        SmallText {
+            text: root.card.count;
+            vertical-alignment: center;
+            wrap: no-wrap;
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 28px;
+        spacing: 6px;
+        if root.card.note != "": SmallText {
+            text: root.card.note;
+        }
+        if root.card.warn != "": SmallText {
+            text: root.card.warn;
+            color: Theme.warning;
+        }
+        if root.card.error != "": SmallText {
+            text: root.card.error;
+            color: Theme.danger;
+        }
+
+        if root.card.key == "folders" && root.card.available && root.card.checked && AfterState.folders.length > 0: VerticalLayout {
+            for folder[f] in AfterState.folders: HorizontalLayout {
+                spacing: 12px;
+                Check {
+                    horizontal-stretch: 1;
+                    text: folder.label;
+                    checked: folder.checked;
+                    box-size: 16px;
+                    toggled => {
+                        AfterState.toggle-folder(f);
+                    }
+                }
+
+                SmallText {
+                    text: folder.detail;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                }
+            }
+            VerticalLayout {
+                padding-top: 6px;
+                Check {
+                    text: @tr("If a file is already there and different, keep both");
+                    checked: AfterState.keep-both;
+                    box-size: 16px;
+                    toggled => {
+                        AfterState.toggle-keep-both();
+                    }
+                }
+            }
+        }
+
+        if root.card.key == "debloat" && root.card.available && root.card.checked: VerticalLayout {
+            padding-top: 4px;
+            spacing: 6px;
+            HorizontalLayout {
+                alignment: start;
+                Segmented {
+                    options: AfterState.presets;
+                    current: AfterState.preset-index;
+                    chosen(p) => {
+                        AfterState.set-preset(p);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                Check {
+                    horizontal-stretch: 1;
+                    text: @tr("Also run Talon (outside tool, NGplus can't undo it)");
+                    checked: AfterState.talon-on;
+                    enabled: AfterState.talon-found;
+                    box-size: 16px;
+                    toggled => {
+                        AfterState.toggle-talon();
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    LinkButton {
+                        text: @tr("Find Talon.exe…");
+                        clicked => {
+                            AfterState.browse-talon();
+                        }
+                    }
+                }
+            }
+
+            if AfterState.talon-status != "": SmallText {
+                text: AfterState.talon-status;
+            }
+        }
+    }
+}
+
+component AppsCard inherits Card {
+    VerticalLayout {
+        padding: Theme.card-padding;
+        padding-top: 13px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 18px;
+            CardTitle {
+                horizontal-stretch: 1;
+                text: @tr("Apps to reinstall");
+                vertical-alignment: center;
+            }
+
+            if AfterState.apps.length > 0: LinkButton {
+                text: @tr("All");
+                label: @tr("Tick all apps");
+                clicked => {
+                    AfterState.set-all-apps(true);
+                }
+            }
+
+            if AfterState.apps.length > 0: LinkButton {
+                text: @tr("None");
+                label: @tr("Untick all apps");
+                clicked => {
+                    AfterState.set-all-apps(false);
+                }
+            }
+        }
+
+        if AfterState.apps.length == 0: SmallText {
+            text: @tr("This backup has no app list.");
+        }
+        VerticalLayout {
+            for app[i] in AfterState.apps: Check {
+                text: app.label;
+                checked: app.checked;
+                box-size: 16px;
+                toggled => {
+                    AfterState.toggle-app(i);
+                }
+            }
+        }
+
+        if AfterState.manual-apps.length > 0: VerticalLayout {
+            spacing: 8px;
+            padding-top: 6px;
+            Divider { }
+
+            HorizontalLayout {
+                padding-top: 6px;
+                CardTitle {
+                    horizontal-stretch: 1;
+                    text: @tr("Install these yourself");
+                }
+
+                SmallText {
+                    text: AfterState.manual-apps.length;
+                    vertical-alignment: center;
+                }
+            }
+
+            SmallText {
+                text: @tr("winget can't install these. Games from Steam, Epic and other launchers come back through the launcher.");
+            }
+
+            for name in AfterState.manual-apps: Text {
+                text: name;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                LinkButton {
+                    text: @tr("Open as a text file");
+                    clicked => {
+                        AfterState.open-manual-list();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AfterScreen inherits Page {
+    property <[string]> stages: [@tr("Backup"), @tr("Choose"), @tr("Preview"), @tr("Restore")];
 
     if AfterState.stage == 0: VerticalLayout {
-        spacing: 24px;
+        spacing: 20px;
         PageHeader {
-            eyebrow: @tr("AFTER RESET");
             title: @tr("Load your save");
             subtitle: @tr("Pick the backup you made before the reset.");
-            stages: [@tr("Backup"), @tr("Choose"), @tr("Preview"), @tr("Restore")];
+            stages: root.stages;
             stage: 0;
         }
 
@@ -152,366 +351,80 @@ export component AfterScreen inherits VerticalLayout {
             title: AfterState.error;
         }
 
-        for row[i] in AfterState.backups: BackupChoice {
-            data: row;
-            selected: i == AfterState.backup-index;
-            clicked => {
-                AfterState.pick(i);
-            }
-        }
-
-        Rectangle {
-            vertical-stretch: 1;
-        }
-
-        Footer {
-            SecondaryButton {
-                text: @tr("Search again");
-                enabled: !AfterState.searching;
+        VerticalLayout {
+            spacing: 12px;
+            for row[i] in AfterState.backups: BackupChoice {
+                data: row;
+                selected: i == AfterState.backup-index;
                 clicked => {
-                    AfterState.search();
-                }
-            }
-
-            SecondaryButton {
-                text: @tr("Browse…");
-                clicked => {
-                    AfterState.browse();
-                }
-            }
-
-            PrimaryButton {
-                text: @tr("Next");
-                enabled: AfterState.backup-index >= 0;
-                clicked => {
-                    AfterState.stage = 1;
+                    AfterState.pick(i);
                 }
             }
         }
     }
 
     if AfterState.stage == 1: VerticalLayout {
-        spacing: 24px;
+        spacing: 20px;
         PageHeader {
-            eyebrow: @tr("AFTER RESET");
             title: @tr("Choose what to bring back");
             subtitle: AfterState.source;
-            stages: [@tr("Backup"), @tr("Choose"), @tr("Preview"), @tr("Restore")];
+            stages: root.stages;
             stage: 1;
         }
 
         if AfterState.windows-old != "": Notice {
             kind: "info";
-            title: @tr("Your old Windows is still in ") + AfterState.windows-old;
+            title: @tr("Your old Windows is still in {}", AfterState.windows-old);
             text: @tr("Restore first in case something is missing. Windows removes it by itself after about 10 days. To free the space sooner, tick Remove the old Windows below: it runs after everything else is back.");
-        }
-
-        if AfterState.windows-old != "": HorizontalLayout {
-            alignment: start;
-            LinkButton {
-                text: @tr("Open storage settings");
-                clicked => {
-                    AfterState.open-storage();
+            VerticalLayout {
+                alignment: center;
+                LinkButton {
+                    text: @tr("Storage settings");
+                    clicked => {
+                        AfterState.open-storage();
+                    }
                 }
             }
         }
 
         HorizontalLayout {
-            spacing: 16px;
-            alignment: stretch;
+            spacing: Theme.card-gap;
 
-            Card {
+            VerticalLayout {
+                horizontal-stretch: 5;
+                preferred-width: 250px;
+                alignment: start;
+                Card {
+                    VerticalLayout {
+                        for card[i] in AfterState.categories: VerticalLayout {
+                            if i > 0: Divider { }
+                            PartView {
+                                card: card;
+                                toggled => {
+                                    AfterState.toggle-category(i);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
                 horizontal-stretch: 3;
-                VerticalLayout {
-                    alignment: start;
-                    for card[i] in AfterState.categories: Rectangle {
-                        VerticalLayout {
-                            padding-top: 14px;
-                            padding-bottom: 14px;
-                            padding-left: 20px;
-                            padding-right: 20px;
-                            spacing: 6px;
-                            HorizontalLayout {
-                                spacing: 12px;
-                                Check {
-                                    horizontal-stretch: 1;
-                                    text: card.title;
-                                    checked: card.checked && card.available;
-                                    enabled: card.available && card.error == "";
-                                    font-weight: 600;
-                                    toggled => {
-                                        AfterState.toggle-category(i);
-                                    }
-                                }
-
-                                Text {
-                                    text: !card.available ? @tr("Coming soon") : card.count;
-                                    color: Theme.text-muted;
-                                    font-size: Theme.font-size-small;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            if card.note != "": HorizontalLayout {
-                                padding-left: 30px;
-                                Text {
-                                text: card.note;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-size-small;
-                                wrap: word-wrap;
-                                }
-                            }
-                            if card.warn != "": HorizontalLayout {
-                                padding-left: 30px;
-                                Text {
-                                text: card.warn;
-                                color: Theme.warning;
-                                font-size: Theme.font-size-small;
-                                wrap: word-wrap;
-                                }
-                            }
-                            if card.error != "": HorizontalLayout {
-                                padding-left: 30px;
-                                Text {
-                                text: card.error;
-                                color: Theme.danger;
-                                font-size: Theme.font-size-small;
-                                wrap: word-wrap;
-                                }
-                            }
-                            if card.key == "folders" && card.available && card.checked && AfterState.folders.length > 0: VerticalLayout {
-                                padding-left: 30px;
-                                spacing: 6px;
-                                for folder[f] in AfterState.folders: HorizontalLayout {
-                                    spacing: 12px;
-                                    Check {
-                                        horizontal-stretch: 1;
-                                        text: folder.label;
-                                        checked: folder.checked;
-                                        box-size: 16px;
-                                        toggled => {
-                                            AfterState.toggle-folder(f);
-                                        }
-                                    }
-
-                                    Text {
-                                        text: folder.detail;
-                                        color: Theme.text-muted;
-                                        font-size: Theme.font-size-small;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                                Check {
-                                    text: @tr("If a file is already there and different, keep both");
-                                    checked: AfterState.keep-both;
-                                    box-size: 16px;
-                                    toggled => {
-                                        AfterState.toggle-keep-both();
-                                    }
-                                }
-                            }
-                            if card.key == "debloat" && card.available && card.checked: HorizontalLayout {
-                                padding-left: 30px;
-                                spacing: 8px;
-                                alignment: start;
-                                for preset[p] in AfterState.presets: Rectangle {
-                                    border-radius: 999px;
-                                    background: p == AfterState.preset-index ? Theme.accent : Theme.surface-raised;
-                                    HorizontalLayout {
-                                        padding-top: 6px;
-                                        padding-bottom: 6px;
-                                        padding-left: 12px;
-                                        padding-right: 12px;
-                                        Text {
-                                            text: preset;
-                                            font-size: Theme.font-size-small;
-                                            font-weight: 600;
-                                            color: p == AfterState.preset-index ? Theme.on-accent : Theme.text;
-                                        }
-                                    }
-
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            AfterState.set-preset(p);
-                                        }
-                                    }
-                                }
-                            }
-                            if card.key == "debloat" && card.available && card.checked: VerticalLayout {
-                                padding-left: 30px;
-                                spacing: 4px;
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Check {
-                                        horizontal-stretch: 1;
-                                        text: @tr("Also run Talon (outside tool, NGplus can't undo it)");
-                                        checked: AfterState.talon-on;
-                                        enabled: AfterState.talon-found;
-                                        box-size: 16px;
-                                        toggled => {
-                                            AfterState.toggle-talon();
-                                        }
-                                    }
-
-                                    LinkButton {
-                                        text: @tr("Find Talon.exe…");
-                                        clicked => {
-                                            AfterState.browse-talon();
-                                        }
-                                    }
-                                }
-
-                                if AfterState.talon-status != "": Text {
-                                    text: AfterState.talon-status;
-                                    color: Theme.text-muted;
-                                    font-size: Theme.font-size-small;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        if i < AfterState.categories.length - 1: Rectangle {
-                            y: parent.height - 1px;
-                            height: 1px;
-                            background: Theme.border;
-                        }
-                    }
-                }
-            }
-
-            Card {
-                horizontal-stretch: 2;
-                min-width: 280px;
-                VerticalLayout {
-                    padding: Theme.card-padding;
-                    spacing: 10px;
-                    alignment: start;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        CardTitle {
-                            horizontal-stretch: 1;
-                            text: @tr("Apps");
-                        }
-
-                        LinkButton {
-                            text: @tr("All");
-                            clicked => {
-                                AfterState.set-all-apps(true);
-                            }
-                        }
-
-                        LinkButton {
-                            text: @tr("None");
-                            clicked => {
-                                AfterState.set-all-apps(false);
-                            }
-                        }
-                    }
-
-                    if AfterState.apps.length == 0: MutedText {
-                        text: @tr("This backup has no app list.");
-                    }
-                    for app[i] in AfterState.apps: Check {
-                        text: app.label;
-                        checked: app.checked;
-                        box-size: 16px;
-                        toggled => {
-                            AfterState.toggle-app(i);
-                        }
-                    }
-
-                    if AfterState.manual-apps.length > 0: VerticalLayout {
-                        spacing: 6px;
-                        padding-top: 10px;
-                        Rectangle {
-                            height: 1px;
-                            background: Theme.border;
-                        }
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            padding-top: 6px;
-                            CardTitle {
-                                horizontal-stretch: 1;
-                                text: @tr("Install these yourself");
-                            }
-
-                            Text {
-                                text: AfterState.manual-apps.length;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-size-small;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        MutedText {
-                            text: @tr("winget can't install these. Games from Steam, Epic and other launchers come back through the launcher.");
-                            font-size: Theme.font-size-small;
-                            wrap: word-wrap;
-                        }
-
-                        for name in AfterState.manual-apps: HorizontalLayout {
-                            spacing: 8px;
-                            Rectangle {
-                                width: 6px;
-                                height: 6px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 3px;
-                                background: Theme.warning;
-                            }
-
-                            Text {
-                                horizontal-stretch: 1;
-                                text: name;
-                                color: Theme.text;
-                                wrap: word-wrap;
-                            }
-                        }
-
-                        HorizontalLayout {
-                            alignment: start;
-                            LinkButton {
-                                text: @tr("Open as a text file");
-                                clicked => {
-                                    AfterState.open-manual-list();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            vertical-stretch: 1;
-        }
-
-        Footer {
-            text: @tr("Nothing changes until you've seen the preview.");
-            SecondaryButton {
-                text: @tr("Back");
-                clicked => {
-                    AfterState.stage = 0;
-                }
-            }
-
-            PrimaryButton {
-                text: @tr("Preview");
-                clicked => {
-                    AfterState.make-preview();
-                }
+                preferred-width: 150px;
+                min-width: 250px;
+                alignment: start;
+                AppsCard { }
             }
         }
     }
 
     if AfterState.stage == 2: VerticalLayout {
-        spacing: 24px;
+        spacing: 20px;
         PageHeader {
-            eyebrow: @tr("AFTER RESET");
             title: @tr("Check what will happen");
             subtitle: AfterState.source;
-            stages: [@tr("Backup"), @tr("Choose"), @tr("Preview"), @tr("Restore")];
+            stages: root.stages;
             stage: 2;
         }
 
@@ -522,35 +435,74 @@ export component AfterScreen inherits VerticalLayout {
         PreviewList {
             sections: AfterState.preview;
         }
+    }
 
-        Rectangle {
-            vertical-stretch: 1;
+    if AfterState.stage == 3: JobView {
+        running-title: @tr("Loading your save…");
+        done-title: @tr("Welcome back");
+        subtitle: AfterState.source;
+    }
+}
+
+export component AfterBar inherits VerticalLayout {
+    vertical-stretch: 0;
+
+    if AfterState.stage == 0: ActionBar {
+        text: AfterState.opening ? @tr("Reading the backup…") : @tr("Nothing changes until you've seen the preview.");
+        SecondaryButton {
+            text: @tr("Search again");
+            enabled: !AfterState.searching;
+            clicked => {
+                AfterState.search();
+            }
         }
 
-        Footer {
-            text: @tr("Steps with a shield ask Windows for admin permission once.");
-            SecondaryButton {
-                text: @tr("Back");
-                clicked => {
-                    AfterState.stage = 1;
-                }
+        SecondaryButton {
+            text: @tr("Browse…");
+            clicked => {
+                AfterState.browse();
             }
+        }
 
-            PrimaryButton {
-                text: @tr("Restore now");
-                enabled: !AfterState.preparing;
-                clicked => {
-                    AfterState.run();
-                }
+        PrimaryButton {
+            text: @tr("Next");
+            enabled: AfterState.backup-index >= 0 && !AfterState.opening;
+            clicked => {
+                AfterState.stage = 1;
             }
         }
     }
 
-    if AfterState.stage == 3: JobView {
-        eyebrow: @tr("AFTER RESET");
-        running-title: @tr("Loading your save…");
-        done-title: @tr("Welcome back");
-        subtitle: AfterState.source;
+    if AfterState.stage == 1: ActionBar {
+        text: @tr("Nothing changes until you've seen the preview.");
+        SecondaryButton {
+            text: @tr("Back");
+            clicked => {
+                AfterState.stage = 0;
+            }
+        }
+
+        PrimaryButton {
+            text: @tr("Preview restore");
+            clicked => {
+                AfterState.make-preview();
+            }
+        }
+    }
+
+    if AfterState.stage == 2: PreviewBar {
+        run-text: @tr("Start restore");
+        preparing: AfterState.preparing;
+        can-run: AfterState.can-run;
+        back => {
+            AfterState.stage = 1;
+        }
+        run => {
+            AfterState.run();
+        }
+    }
+
+    if AfterState.stage == 3: JobBar {
         finished-text: @tr("Back to Home");
         finished-clicked => {
             AfterState.finished();

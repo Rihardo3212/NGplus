@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, IconPaths } from "icons.slint";
-import { Badge, BusyLine, Card, CardTitle, Check, Footer, JobView, LinkButton, MutedText, Notice, PageHeader, PreviewList, PrimaryButton, SecondaryButton } from "components.slint";
+import { ActionBar, BusyLine, Card, CardTitle, Check, Divider, JobBar, JobView, LinkButton, Notice, OptionCard, Page, PageHeader, PreviewBar, PreviewList, PrimaryButton, SecondaryButton, SmallText, Tag } from "components.slint";
 import { PreviewSection } from "state.slint";
 
 export struct OptRow {
@@ -34,6 +34,8 @@ export global DebloatState {
     in-out property <bool> undoing;
     in-out property <bool> preparing;
     in-out property <[PreviewSection]> preview;
+    // Something in the preview can run.
+    in-out property <bool> can-run;
     callback set-preset(int);
     callback toggle(int, int);
     callback make-preview();
@@ -57,21 +59,35 @@ export global DebloatState {
     callback talon-preview();
 }
 
+component Indented inherits HorizontalLayout {
+    in property <string> text;
+    in property <brush> color: Theme.text-muted;
+    padding-left: 28px;
+    SmallText {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: root.color;
+    }
+}
+
 component TalonCard inherits Card {
     VerticalLayout {
         padding: Theme.card-padding;
+        padding-top: 14px;
         spacing: 10px;
         alignment: start;
         HorizontalLayout {
             spacing: 10px;
             CardTitle {
                 text: @tr("Talon");
+                vertical-alignment: center;
             }
 
             VerticalLayout {
                 alignment: center;
-                Badge {
-                    text: @tr("OUTSIDE TOOL");
+                Tag {
+                    warn: true;
+                    text: @tr("Outside tool");
                 }
             }
 
@@ -85,38 +101,26 @@ component TalonCard inherits Card {
                     DebloatState.talon-get();
                 }
             }
-
-            LinkButton {
-                text: @tr("Find Talon.exe…");
-                clicked => {
-                    DebloatState.talon-browse();
-                }
-            }
         }
 
-        Text {
+        SmallText {
             text: @tr("A debloater by Raven Technologies Group that goes further than the presets above: more apps, OneDrive, AI features and services. NGplus runs it unattended after a restore point, but can't undo it. Windows Update settings and your wallpaper are never changed.");
-            color: Theme.text-muted;
-            wrap: word-wrap;
         }
 
         if DebloatState.talon-checking: BusyLine {
             text: @tr("Looking for Talon…");
         }
 
-        if !DebloatState.talon-checking: Text {
+        if !DebloatState.talon-checking: SmallText {
             text: DebloatState.talon-status;
-            color: DebloatState.talon-found ? Theme.accent-soft : Theme.text-muted;
-            font-size: Theme.font-size-small;
-            wrap: word-wrap;
+            color: DebloatState.talon-found ? Theme.text : Theme.text-muted;
         }
 
         if DebloatState.talon-found: VerticalLayout {
-            spacing: 6px;
+            spacing: 4px;
             Check {
                 text: @tr("Also Talon's look changes (taskbar on the left, older right-click menu, dark mode, Start pins cleared)");
                 checked: DebloatState.talon-look;
-                box-size: 18px;
                 toggled => {
                     DebloatState.talon-option(0);
                 }
@@ -125,46 +129,33 @@ component TalonCard inherits Card {
             Check {
                 text: @tr("Keep the Xbox app and Game Bar");
                 checked: DebloatState.talon-keep-xbox;
-                box-size: 18px;
                 toggled => {
                     DebloatState.talon-option(1);
                 }
             }
 
+            if !DebloatState.talon-keep-xbox: Indented {
+                text: @tr("Some Game Pass and Xbox games need them.");
+                color: Theme.warning;
+            }
+
             Check {
                 text: @tr("Remove Microsoft Edge");
                 checked: DebloatState.talon-remove-edge;
-                box-size: 18px;
                 toggled => {
                     DebloatState.talon-option(2);
                 }
             }
 
-            if DebloatState.talon-remove-edge: HorizontalLayout {
-                padding-left: 28px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: @tr("Can't be undone. Have another browser ready first.");
-                    color: Theme.warning;
-                    font-size: Theme.font-size-small;
-                    wrap: word-wrap;
-                }
-            }
-
-            if !DebloatState.talon-keep-xbox: HorizontalLayout {
-                padding-left: 28px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: @tr("Some Game Pass and Xbox games need them.");
-                    color: Theme.warning;
-                    font-size: Theme.font-size-small;
-                    wrap: word-wrap;
-                }
+            if DebloatState.talon-remove-edge: Indented {
+                text: @tr("Can't be undone. Have another browser ready first.");
+                color: Theme.warning;
             }
         }
 
         HorizontalLayout {
-            alignment: end;
+            spacing: 18px;
+            alignment: start;
             SecondaryButton {
                 text: @tr("Preview Talon");
                 enabled: DebloatState.talon-found && !DebloatState.talon-checking;
@@ -172,74 +163,15 @@ component TalonCard inherits Card {
                     DebloatState.talon-preview();
                 }
             }
-        }
-    }
-}
 
-component PresetCard inherits Rectangle {
-    in property <string> title;
-    in property <string> text;
-    in property <bool> selected;
-    in property <bool> best;
-    callback clicked;
-    border-radius: Theme.radius-card;
-    border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Theme.accent : touch.has-hover ? Theme.border-control : Theme.border;
-    background: root.selected ? Theme.accent-tint : Theme.surface;
-    accessible-role: radio-button;
-    accessible-checkable: true;
-    accessible-checked: root.selected;
-    accessible-label: root.title;
-    accessible-action-default => {
-        root.clicked();
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-
-    HorizontalLayout {
-        padding: 18px;
-        spacing: 12px;
-        VerticalLayout {
-            alignment: start;
-            Rectangle {
-                width: 18px;
-                height: 18px;
-                border-radius: 9px;
-                border-width: root.selected ? 5px : 1.5px;
-                border-color: root.selected ? Theme.accent : Theme.border-control;
-            }
-        }
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 6px;
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-                Text {
-                    text: root.title;
-                    font-family: Theme.font-heading;
-                    font-weight: 600;
-                    font-size: 18px;
-                    color: Theme.text;
-                }
-
-                if root.best: VerticalLayout {
-                    alignment: center;
-                    Badge {
-                        text: @tr("BEST");
+            VerticalLayout {
+                alignment: center;
+                LinkButton {
+                    text: @tr("Find Talon.exe…");
+                    clicked => {
+                        DebloatState.talon-browse();
                     }
                 }
-            }
-
-            Text {
-                text: root.text;
-                color: root.selected ? Theme.text : Theme.text-muted;
-                wrap: word-wrap;
             }
         }
     }
@@ -250,25 +182,30 @@ component GroupCard inherits Card {
     in property <int> index;
     VerticalLayout {
         padding: Theme.card-padding;
-        spacing: 12px;
+        padding-top: 16px;
+        spacing: 8px;
         alignment: start;
         HorizontalLayout {
             spacing: 12px;
             CardTitle {
                 horizontal-stretch: 1;
                 text: root.group.title;
-                wrap: word-wrap;
             }
 
-            Text {
+            SmallText {
                 text: root.group.count;
-                color: Theme.text-muted;
                 vertical-alignment: center;
+                wrap: no-wrap;
             }
         }
 
+        if root.group.note != "": SmallText {
+            text: root.group.note;
+        }
+
+        Divider { }
+
         for row[r] in root.group.rows: VerticalLayout {
-            spacing: 2px;
             HorizontalLayout {
                 spacing: 6px;
                 Check {
@@ -276,7 +213,6 @@ component GroupCard inherits Card {
                     text: row.label;
                     checked: row.checked;
                     enabled: row.enabled;
-                    box-size: 18px;
                     toggled => {
                         DebloatState.toggle(root.index, r);
                     }
@@ -295,69 +231,33 @@ component GroupCard inherits Card {
                 }
             }
 
-            if row.detail != "": HorizontalLayout {
-                padding-left: 28px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: row.detail;
-                    color: row.enabled ? Theme.accent-soft : Theme.text-muted;
-                    font-size: Theme.font-size-small;
-                    wrap: word-wrap;
-                }
+            if row.detail != "": Indented {
+                text: row.detail;
             }
 
-            if row.warn != "" && row.checked: HorizontalLayout {
-                padding-left: 28px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: row.warn;
-                    color: Theme.warning;
-                    font-size: Theme.font-size-small;
-                    wrap: word-wrap;
-                }
-            }
-        }
-
-        if root.group.note != "": VerticalLayout {
-            spacing: 10px;
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-
-            Text {
-                text: root.group.note;
-                color: Theme.text-muted;
-                font-size: Theme.font-size-tiny;
-                wrap: word-wrap;
+            if row.warn != "" && row.checked: Indented {
+                text: row.warn;
+                color: Theme.warning;
             }
         }
     }
 }
 
-export component DebloatScreen inherits VerticalLayout {
-    callback go-home;
-    padding-top: 40px;
-    padding-bottom: 32px;
-    padding-left: 48px;
-    padding-right: 48px;
-    spacing: 24px;
+export component DebloatScreen inherits Page {
+    property <[string]> stages: [@tr("Choose"), @tr("Preview"), @tr("Apply")];
 
     if DebloatState.stage == 0: VerticalLayout {
-        spacing: 24px;
+        spacing: 20px;
         PageHeader {
-            eyebrow: @tr("DEBLOAT & OPTIMIZE");
             title: @tr("Pick your difficulty");
-            subtitle: @tr("Every change is shown first and can be undone.");
-            stages: [@tr("Choose"), @tr("Preview"), @tr("Apply")];
+            subtitle: @tr("Less of what Windows brings along. Every change is shown first, and nearly all can be undone.");
+            stages: root.stages;
             stage: 0;
         }
 
         HorizontalLayout {
             spacing: 12px;
-            PresetCard {
-                horizontal-stretch: 1;
-                preferred-width: 100px;
+            OptionCard {
                 title: @tr("Light");
                 text: @tr("Ad tracking, feedback pop-ups and extra diagnostic data off. Nothing removed.");
                 selected: DebloatState.preset-index == 0;
@@ -366,23 +266,19 @@ export component DebloatScreen inherits VerticalLayout {
                 }
             }
 
-            PresetCard {
-                horizontal-stretch: 1;
-                preferred-width: 100px;
+            OptionCard {
                 title: @tr("Recommended");
                 text: @tr("Light, plus remove bloat apps and Copilot, web search and Recall off, and a faster power plan.");
-                best: true;
+                badge: @tr("Best");
                 selected: DebloatState.preset-index == 1;
                 clicked => {
                     DebloatState.set-preset(1);
                 }
             }
 
-            PresetCard {
-                horizontal-stretch: 1;
-                preferred-width: 100px;
+            OptionCard {
                 title: @tr("Custom");
-                text: @tr("Choose every tweak and app yourself.");
+                text: @tr("Choose every tweak and app yourself. Ticking a box below switches to this.");
                 selected: DebloatState.preset-index == 2;
                 clicked => {
                     DebloatState.set-preset(2);
@@ -399,53 +295,45 @@ export component DebloatScreen inherits VerticalLayout {
             title: DebloatState.error;
         }
 
+        // The settings on the left; the apps, with Talon under them, on the
+        // right. That keeps the two columns about as long as each other.
         HorizontalLayout {
             spacing: Theme.card-gap;
-            alignment: stretch;
-            for group[g] in DebloatState.groups: VerticalLayout {
+            VerticalLayout {
                 horizontal-stretch: 1;
-                preferred-width: 100px;
+                preferred-width: 200px;
                 alignment: start;
-                GroupCard {
-                    group: group;
-                    index: g;
-                }
-            }
-        }
-
-        TalonCard { }
-
-        Rectangle {
-            vertical-stretch: 1;
-        }
-
-        Footer {
-            text: @tr("A restore point is created first. Ticking a box switches to Custom.");
-            SecondaryButton {
-                text: @tr("Undo all");
-                enabled: DebloatState.can-undo && !DebloatState.loading;
-                clicked => {
-                    DebloatState.undo-all();
+                for group[g] in DebloatState.groups: VerticalLayout {
+                    // Not `spacing`: the empty first one would add a gap on top.
+                    padding-top: g > 1 ? Theme.card-gap : 0px;
+                    if g > 0: GroupCard {
+                        group: group;
+                        index: g;
+                    }
                 }
             }
 
-            PrimaryButton {
-                text: DebloatState.change-count == 1 ? @tr("Preview 1 change") : @tr("Preview {} changes", DebloatState.change-count);
-                enabled: DebloatState.change-count > 0 && !DebloatState.loading;
-                clicked => {
-                    DebloatState.make-preview();
+            VerticalLayout {
+                horizontal-stretch: 1;
+                preferred-width: 200px;
+                spacing: Theme.card-gap;
+                alignment: start;
+                if DebloatState.groups.length > 0: GroupCard {
+                    group: DebloatState.groups[0];
+                    index: 0;
                 }
+
+                TalonCard { }
             }
         }
     }
 
     if DebloatState.stage == 1: VerticalLayout {
-        spacing: 24px;
+        spacing: 20px;
         PageHeader {
-            eyebrow: @tr("DEBLOAT & OPTIMIZE");
             title: DebloatState.undoing ? @tr("Undo everything") : @tr("Check what will happen");
             subtitle: DebloatState.undoing ? @tr("Optimizations go back to how they were and removed apps are reinstalled. Your own settings stay.") : DebloatState.talon-job ? @tr("Nothing has changed yet. Talon's changes can only be undone with the restore point.") : @tr("Nothing has changed yet.");
-            stages: [@tr("Choose"), @tr("Preview"), @tr("Apply")];
+            stages: root.stages;
             stage: 1;
         }
 
@@ -456,35 +344,49 @@ export component DebloatScreen inherits VerticalLayout {
         PreviewList {
             sections: DebloatState.preview;
         }
+    }
 
-        Rectangle {
-            vertical-stretch: 1;
+    if DebloatState.stage == 2: JobView {
+        running-title: DebloatState.undoing ? @tr("Putting things back…") : DebloatState.talon-job ? @tr("Talon is running…") : @tr("Optimizing…");
+        done-title: DebloatState.undoing ? @tr("Back to how it was") : @tr("Leaner and faster");
+    }
+}
+
+export component DebloatBar inherits VerticalLayout {
+    vertical-stretch: 0;
+
+    if DebloatState.stage == 0: ActionBar {
+        text: @tr("A restore point is made before anything changes.");
+        SecondaryButton {
+            text: @tr("Undo all");
+            enabled: DebloatState.can-undo && !DebloatState.loading;
+            clicked => {
+                DebloatState.undo-all();
+            }
         }
 
-        Footer {
-            text: @tr("Steps with a shield ask Windows for admin permission once.");
-            SecondaryButton {
-                text: @tr("Back");
-                clicked => {
-                    DebloatState.stage = 0;
-                }
-            }
-
-            PrimaryButton {
-                text: DebloatState.undoing ? @tr("Undo now") : DebloatState.talon-job ? @tr("Run Talon now") : @tr("Apply now");
-                enabled: !DebloatState.preparing;
-                clicked => {
-                    DebloatState.run();
-                }
+        PrimaryButton {
+            text: DebloatState.change-count == 0 ? @tr("Nothing to change") : DebloatState.change-count == 1 ? @tr("Preview 1 change") : @tr("Preview {} changes", DebloatState.change-count);
+            enabled: DebloatState.change-count > 0 && !DebloatState.loading;
+            clicked => {
+                DebloatState.make-preview();
             }
         }
     }
 
-    if DebloatState.stage == 2: JobView {
-        eyebrow: @tr("DEBLOAT & OPTIMIZE");
-        running-title: DebloatState.undoing ? @tr("Putting things back…") : DebloatState.talon-job ? @tr("Talon is running…") : @tr("Optimizing…");
-        done-title: DebloatState.undoing ? @tr("Back to how it was") : @tr("Leaner and faster");
-        finished-text: @tr("Done");
+    if DebloatState.stage == 1: PreviewBar {
+        run-text: DebloatState.undoing ? @tr("Undo now") : DebloatState.talon-job ? @tr("Run Talon now") : @tr("Apply now");
+        preparing: DebloatState.preparing;
+        can-run: DebloatState.can-run;
+        back => {
+            DebloatState.stage = 0;
+        }
+        run => {
+            DebloatState.run();
+        }
+    }
+
+    if DebloatState.stage == 2: JobBar {
         finished-clicked => {
             DebloatState.finished();
         }

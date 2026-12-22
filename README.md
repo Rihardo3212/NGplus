@@ -21,16 +21,17 @@ back up before you reset, restore everything after, then debloat and keep your P
 > Windows Sandbox before trusting them with a real reset. See the [roadmap](#roadmap) for what works so far.
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="820" alt="NGplus Home: your reset step by step, the last backup, what is new since the fresh install and this PC">
+  <img src="docs/screenshots/home.png" width="820" alt="NGplus Home: your reset step by step, what the backup holds, what is new since the fresh install and this PC">
 </p>
 
 ## What it does
 
 Reinstalling Windows is the best fix for a slow or messy PC, but nobody likes setting everything up again.
-NGplus turns it into two steps:
+NGplus turns it into three steps, always in view in the sidebar:
 
-1. **Before reset**: save your apps list, game saves, chosen folders and Windows settings to another drive.
-2. **After reset**: on the fresh Windows, one click reinstalls your apps, restores your saves and settings, then debloats and optimizes.
+1. **Back up**: save your apps list, game saves, chosen folders and Windows settings to another drive.
+2. **Reset Windows**: a guide for each way to do it, with the right warnings.
+3. **Restore**: on the fresh Windows, one click reinstalls your apps, restores your saves and settings, then debloats and optimizes.
 
 | | Feature | How |
 |---|---|---|
@@ -42,7 +43,7 @@ NGplus turns it into two steps:
 | ⚡ | **Debloat & Optimize** | Light / Recommended / Custom presets: remove preinstalled apps, turn off ads, tips, Bing search, Copilot and Recall. Optionally runs [Talon](https://raventechnologiesgroup.com/talon) too, an outside debloater that goes further (see below) |
 | 🔧 | **Drivers** | Finds your graphics card, processor and motherboard, installs the NVIDIA app or Intel Driver & Support Assistant with winget, and opens the right driver pages (after Windows Update) |
 | 🩺 | **PC Health** | Shows what crept in since your fresh install (startup apps, services, tasks, programs), turns it off with one click (always undoable), clears temp files and shader caches, and can check once a week by itself |
-| 🧭 | **Reset guide** | Walks you through reinstalling from an ISO, *Reset this PC* or a USB stick, with the right warnings. Afterwards *After reset* can remove the old Windows (`C:\Windows.old`) once everything is back, if you tick it |
+| 🧭 | **Reset guide** | Walks you through reinstalling from an ISO, *Reset this PC* or a USB stick, with the right warnings. Afterwards *Restore* can remove the old Windows (`C:\Windows.old`) once everything is back, if you tick it |
 | 💾 | **Prepare USB** | Makes a Windows setup USB skip the Microsoft account and privacy screens, make a local account with the name you pick, and open NGplus at the first sign-in (you still pick the disk). **Reinstall from an ISO** does the same for setup started from a mounted ISO inside Windows (you still pick the partition Windows is on) |
 
 ## Principles
@@ -89,17 +90,18 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 14 | App installs behind the one admin prompt, mouse and dark mode apply at once | ✅ Done (v0.16.0) |
 | 15 | Reinstall from an ISO without the Microsoft account (also offline); apps to install yourself listed in the app | ✅ Done (v0.17.0), fixed for Windows 11 24H2+ setup and VM tested (v0.18.1) |
 | 16 | Remove the old Windows (`C:\Windows.old`) after a restore, only if everything worked | ✅ Done (v0.18.0), VM tested |
-| 17 | Run Talon (an outside debloater) from Debloat & Optimize and After reset, after a restore point | ✅ Done (v0.19.0), finding Talon fixed and VM tested (v0.19.1) |
+| 17 | Run Talon (an outside debloater) from Debloat & Optimize and Restore, after a restore point | ✅ Done (v0.19.0), finding Talon fixed and VM tested (v0.19.1) |
+| 18 | New design around the reset (Back up → Reset Windows → Restore), light and dark, safer jobs and previews | ✅ Done (v0.21.0), VM tested |
 
 The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design/).
 
 <p align="center">
-  <img src="docs/screenshots/before-reset.png" width="410" alt="Before reset: pick a drive and what to save">
-  <img src="docs/screenshots/ready-to-reset.png" width="410" alt="Ready to reset: reinstall from an ISO, Reset this PC or a USB stick">
+  <img src="docs/screenshots/back-up.png" width="410" alt="Back up: pick a drive and what to save">
+  <img src="docs/screenshots/reset-windows.png" width="410" alt="Reset Windows: reinstall from an ISO, Reset this PC or a USB stick">
 </p>
 <p align="center">
-  <img src="docs/screenshots/after-reset.png" width="410" alt="After reset: pick your backup">
-  <img src="docs/screenshots/after-reset-choose.png" width="410" alt="After reset: choose apps, saves, folders and settings to bring back">
+  <img src="docs/screenshots/restore.png" width="410" alt="Restore: pick your backup">
+  <img src="docs/screenshots/restore-choose.png" width="410" alt="Restore: choose apps, saves, folders and settings to bring back">
 </p>
 <p align="center">
   <img src="docs/screenshots/debloat-optimize.png" width="410" alt="Debloat & Optimize: Light, Recommended or Custom, with every change shown as current → new">
@@ -107,7 +109,7 @@ The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design
 </p>
 <p align="center">
   <img src="docs/screenshots/pc-health.png" width="410" alt="PC Health: new startup apps, services, tasks and programs since the snapshot, disk space and cleanup">
-  <img src="docs/screenshots/settings.png" width="410" alt="Settings and about: updates, profiles and credits">
+  <img src="docs/screenshots/settings.png" width="410" alt="Settings: light or dark, updates, profiles and credits">
 </p>
 
 ## Command line
@@ -153,7 +155,7 @@ The backup can't go on the Windows drive, because a reset wipes it.
 that goes further than NGplus's presets: more preinstalled apps, OneDrive and the new Outlook,
 Windows AI packages, a few services. NGplus can run it for you, unattended and without a
 second admin prompt, from **Debloat & Optimize** (the Talon card) or with **Debloat & optimize**
-in **After reset** ("Also run Talon").
+in **Restore** ("Also run Talon").
 
 - **You download Talon yourself** from its page and unzip it (into Downloads, onto the Desktop or
   into the backup folder, where NGplus finds it; or pick `Talon.exe`). NGplus never downloads
@@ -168,7 +170,7 @@ in **After reset** ("Also run Talon").
   program installs, and Group Policy. The Xbox app and Game Bar are kept unless you untick that;
   Edge is only removed if you tick it. Talon also clears the taskbar pins when it removes OneDrive
   and Outlook; the preview lists this.
-- In **After reset** Talon runs first, so your apps and settings from the backup come back after
+- In **Restore** Talon runs first, so your apps and settings from the backup come back after
   it and have the last word.
 
 ## Building from source
@@ -189,7 +191,7 @@ Project layout:
 ```
 crates/core   all the logic (no UI code)
 crates/app    the Slint UI and ngplus.exe
-design/       HTML mockups of every screen
+design/       the design tokens and rules, and the first HTML mockups
 docs/         screenshots and docs
 ```
 
@@ -210,7 +212,6 @@ If you prefer a trimmed Windows ISO, [Chris Titus Tech's WinUtil](https://github
 - [Ludusavi](https://github.com/mtkennerly/ludusavi) by mtkennerly finds and backs up game saves. NGplus downloads it on first use; it is not bundled.
 - [winget](https://github.com/microsoft/winget-cli) reinstalls apps.
 - [Slint](https://slint.dev) powers the UI, used under the Slint Royalty-free License.
-- [Inter](https://rsms.me/inter/) and [Space Grotesk](https://github.com/floriankarsten/space-grotesk) fonts, under the SIL Open Font License.
 
 <a href="https://slint.dev"><img alt="Made with Slint" src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-dark.svg" height="60"></a>
 

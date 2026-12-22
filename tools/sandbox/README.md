@@ -26,11 +26,11 @@ folder first, `-Exe <path>` tests another build (for example a downloaded releas
 ## Test a full reset
 
 1. In the sandbox, install an app or two (`winget install 7zip.7zip`).
-2. **Before reset** → pick **B:** → preview → back up.
+2. **Back up** → pick **B:** → preview → back up.
 3. Close the sandbox. This is the "reset": the sandbox Windows is gone, the
    backup on B: is not (it lives in `%TEMP%\NewGamePlus-sandbox\backup` on your PC).
 4. Start the sandbox again with the same script.
-5. **After reset** → pick the backup on B: → preview → restore.
+5. **Restore** → pick the backup on B: → preview → restore.
 
 ### Game saves
 
@@ -86,9 +86,9 @@ B:\NewGamePlus\ngplus.exe undo --all --preview
 B:\NewGamePlus\ngplus.exe undo --all
 ```
 
-### Ready to reset
+### Reset Windows
 
-After a backup, **Continue** opens *Ready to reset*. Copy a Windows 11 ISO
+After a backup, **Continue** opens *Reset Windows*. Copy a Windows 11 ISO
 into `%TEMP%\NewGamePlus-sandbox\backup` first and it is found on B:.
 **Mount & start setup** mounts it and starts Windows setup; close setup
 before it gets to installing. The sandbox can't reinstall itself.

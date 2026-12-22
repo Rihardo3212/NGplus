@@ -1,10 +1,18 @@
-// "Ready to reset": shown after a backup. Three ways to reinstall Windows,
-// best first (PLAN.md 5.11). NGplus never reinstalls Windows itself.
+// "Reset Windows": three ways to reinstall Windows, best first (PLAN.md
+// 5.11). Pick one; its steps are shown below. NGplus never reinstalls
+// Windows itself.
 
 import { Theme } from "theme.slint";
-import { Badge, BusyLine, Card, CardTitle, Footer, LinkButton, MutedText, Notice, PageHeader, PrimaryButton, SecondaryButton, TextField } from "components.slint";
+import { ActionBar, BusyLine, Card, CardTitle, Divider, LinkButton, MutedText, Notice, OptionCard, Page, PageHeader, PrimaryButton, SecondaryButton, SmallText, TextField } from "components.slint";
+import { JobState } from "state.slint";
 
 export global ReadyState {
+    // There is a backup to come back to; without one the page asks for it.
+    in-out property <bool> has-backup;
+    // What the backup couldn't copy, one per line; empty when all of it is safe.
+    in-out property <string> problems;
+    // The way to reinstall that is shown: 0 = ISO, 1 = Reset this PC, 2 = USB.
+    in-out property <int> way;
     in-out property <string> summary;
     // "D:"
     in-out property <string> backup-drive;
@@ -25,7 +33,7 @@ export global ReadyState {
     // Name of the local account setup makes (no password). Shared by
     // Prepare USB and Reinstall from an ISO.
     in-out property <string> usb-account;
-    // 0 idle, 1 showing the preview, 2 working
+    // 0 idle, 1 showing the preview, 2 working, 3 working out the preview
     in-out property <int> usb-stage;
     in-out property <bool> usb-removing;
     in-out property <[string]> usb-preview;
@@ -56,512 +64,507 @@ export global ReadyState {
     callback open-download();
 }
 
-component Warning inherits HorizontalLayout {
-    in property <string> text;
-    spacing: 8px;
-    Rectangle {
-        width: 3px;
-        border-radius: 2px;
-        background: Theme.warning;
-    }
-
-    Text {
-        horizontal-stretch: 1;
-        text: root.text;
-        color: Theme.warning;
-        wrap: word-wrap;
-        font-size: Theme.font-size-small;
-    }
-}
-
 component StepLine inherits HorizontalLayout {
     in property <int> number;
     in property <string> text;
-    spacing: 10px;
-    Rectangle {
-        width: 22px;
-        height: 22px;
-        border-radius: 11px;
-        background: Theme.surface-raised;
-        Text {
-            text: root.number;
-            font-size: 12px;
-            font-weight: 600;
-            color: Theme.text;
+    in property <string> detail;
+    // Shown in amber: getting this one wrong costs files.
+    in property <string> warning;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 5px;
+            background: Theme.surface-raised;
+            Text {
+                text: root.number;
+                font-family: Theme.font-heading;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+            }
         }
     }
 
-    Text {
-        text: root.text;
-        vertical-alignment: center;
-        color: Theme.text;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        padding-top: 1px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+
+        if root.detail != "": SmallText {
+            text: root.detail;
+        }
+        if root.warning != "": SmallText {
+            text: root.warning;
+            color: Theme.warning;
+        }
     }
 }
 
-component WayCard inherits Card {
+// A card with steps or settings; fills its column.
+component Panel inherits Card {
     in property <string> title;
-    in property <string> badge;
     in property <string> text;
-    min-width: 240px;
-    // Small, so the three cards share the width equally.
-    preferred-width: 100px;
+    horizontal-stretch: 1;
+    preferred-width: 200px;
     VerticalLayout {
         padding: Theme.card-padding;
+        padding-top: 16px;
         spacing: 14px;
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
+        alignment: start;
+        VerticalLayout {
+            spacing: 4px;
             CardTitle {
                 text: root.title;
             }
 
-            if root.badge != "": VerticalLayout {
-                alignment: center;
-                Badge {
-                    text: root.badge;
-                }
+            if root.text != "": SmallText {
+                text: root.text;
             }
-        }
-
-        MutedText {
-            text: root.text;
-            wrap: word-wrap;
         }
 
         @children
     }
 }
 
-export component ReadyView inherits VerticalLayout {
-    callback go-home;
-    // Three cards need 3 × 240px side by side. In a smaller window the ISO
-    // card stays on the left and the other two stack on the right.
-    property <bool> stacked: Theme.window-width < 1080px;
-    spacing: 24px;
-
-    PageHeader {
-        eyebrow: @tr("BEFORE RESET · DONE");
-        title: @tr("Ready to reset");
-        stages: [@tr("Location"), @tr("Choose"), @tr("Preview"), @tr("Back up")];
-        stage: 4;
+component AccountName inherits VerticalLayout {
+    in property <bool> enabled;
+    spacing: 4px;
+    SmallText {
+        text: @tr("Windows account name");
     }
 
-    Notice {
+    TextField {
+        label: @tr("Windows account name");
+        placeholder: @tr("e.g. Alex");
+        text <=> ReadyState.usb-account;
+        enabled: root.enabled;
+    }
+}
+
+// What will be written, waiting for a yes.
+component Lines inherits Rectangle {
+    in property <[string]> lines;
+    border-radius: Theme.radius-control;
+    background: Theme.surface-raised;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 4px;
+        for line in root.lines: SmallText {
+            text: line;
+            color: Theme.text;
+        }
+    }
+}
+
+component IsoWay inherits HorizontalLayout {
+    spacing: Theme.card-gap;
+
+    Panel {
+        title: @tr("Reinstall from the ISO");
+
+        if ReadyState.searching: BusyLine {
+            text: @tr("Looking for ISO files…");
+        }
+        if !ReadyState.searching && ReadyState.iso-path != "": VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: ReadyState.iso-path;
+                color: Theme.text;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            SmallText {
+                text: ReadyState.iso-detail;
+            }
+        }
+        if !ReadyState.searching && ReadyState.iso-path == "": MutedText {
+            text: @tr("No Windows ISO found on your drives.");
+        }
+        if ReadyState.iso-error != "": SmallText {
+            text: ReadyState.iso-error;
+            color: Theme.danger;
+        }
+
+        HorizontalLayout {
+            spacing: 20px;
+            alignment: start;
+            LinkButton {
+                text: ReadyState.iso-path == "" ? @tr("Choose an ISO…") : @tr("Choose another ISO…");
+                clicked => {
+                    ReadyState.browse-iso();
+                }
+            }
+
+            LinkButton {
+                text: @tr("Download Windows 11");
+                label: @tr("Download Windows 11 from Microsoft");
+                clicked => {
+                    ReadyState.open-download();
+                }
+            }
+        }
+
+        Divider { }
+
+        StepLine {
+            number: 1;
+            text: @tr("Start setup with the button below");
+            detail: @tr("NGplus mounts the ISO and opens Windows setup.");
+        }
+
+        StepLine {
+            number: 2;
+            text: @tr("Choose Change what to keep, then Nothing");
+            warning: @tr("Otherwise setup keeps the old Windows and you don't get a clean one.");
+        }
+
+        StepLine {
+            number: 3;
+            text: @tr("Let it install, then open NGplus again");
+            detail: ReadyState.exe-path;
+        }
+    }
+
+    Panel {
+        title: @tr("Skip the Microsoft account (optional)");
+        text: @tr("Makes a local account with no password, also without internet, and opens NGplus when Windows is ready. Setup installs Windows fresh: you pick the partition Windows is on now.");
+
+        if ReadyState.answer-present && ReadyState.answer-stage == 0: Notice {
+            kind: "success";
+            text: @tr("The answer file is in place. Only setup started from this card uses it.");
+        }
+
+        if !ReadyState.answer-removing: AccountName {
+            enabled: ReadyState.answer-stage == 0 && !ReadyState.iso-busy;
+        }
+
+        if ReadyState.answer-stage == 1: Lines {
+            lines: ReadyState.answer-preview;
+        }
+        if ReadyState.answer-stage == 2: BusyLine {
+            text: ReadyState.answer-removing ? @tr("Removing…") : @tr("Writing the answer file and starting setup…");
+        }
+        if ReadyState.answer-message != "": SmallText {
+            text: ReadyState.answer-message;
+            color: ReadyState.answer-error ? Theme.danger : Theme.success;
+        }
+
+        if ReadyState.answer-stage == 1: HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            PrimaryButton {
+                text: ReadyState.answer-removing ? @tr("Remove") : @tr("Start setup");
+                label: ReadyState.answer-removing ? @tr("Confirm removing the answer file") : @tr("Confirm and start setup");
+                enabled: !JobState.locked;
+                clicked => {
+                    ReadyState.answer-confirm();
+                }
+            }
+
+            SecondaryButton {
+                text: @tr("Cancel");
+                clicked => {
+                    ReadyState.answer-cancel();
+                }
+            }
+        }
+        if ReadyState.answer-stage != 1: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            SecondaryButton {
+                text: @tr("Preview…");
+                label: @tr("Reinstall from an ISO without the Microsoft account");
+                enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && ReadyState.answer-stage == 0;
+                clicked => {
+                    ReadyState.answer-prepare();
+                }
+            }
+
+            if ReadyState.answer-present: VerticalLayout {
+                alignment: center;
+                LinkButton {
+                    text: @tr("Remove the answer file");
+                    enabled: ReadyState.answer-stage == 0;
+                    clicked => {
+                        ReadyState.answer-remove();
+                    }
+                }
+            }
+        }
+
+        SmallText {
+            text: @tr("Windows asks for admin permission twice: for NGplus, then for setup.");
+        }
+    }
+}
+
+component RecoveryWay inherits HorizontalLayout {
+    Panel {
+        title: @tr("Reset from Windows' own settings");
+
+        StepLine {
+            number: 1;
+            text: @tr("Open Recovery settings and press Reset PC");
+        }
+
+        StepLine {
+            number: 2;
+            text: @tr("Choose Remove everything");
+        }
+
+        StepLine {
+            number: 3;
+            text: @tr("Choose Cloud download");
+            detail: @tr("Windows downloads a clean copy of itself; this can use more than 4 GB.");
+        }
+
+        StepLine {
+            number: 4;
+            text: @tr("Leave \"Delete files from all drives\" off");
+            warning: @tr("Your backup is on {}. Turning it on would wipe that too.", ReadyState.backup-drive);
+        }
+
+        StepLine {
+            number: 5;
+            text: @tr("After the reset, open NGplus again");
+            detail: ReadyState.exe-path;
+        }
+    }
+}
+
+component UsbWay inherits HorizontalLayout {
+    spacing: Theme.card-gap;
+
+    Panel {
+        title: @tr("Install from a USB stick");
+
+        StepLine {
+            number: 1;
+            text: @tr("Make a setup USB with Microsoft's Media Creation Tool");
+            detail: @tr("Any stick of 8 GB or more. Everything on it is erased.");
+        }
+
+        HorizontalLayout {
+            padding-left: 26px;
+            alignment: start;
+            LinkButton {
+                text: @tr("Get Media Creation Tool");
+                clicked => {
+                    ReadyState.open-download();
+                }
+            }
+        }
+
+        StepLine {
+            number: 2;
+            text: @tr("Restart and pick the USB in the boot menu");
+            detail: @tr("Usually F8, F11 or F12 right after the PC turns on.");
+        }
+
+        StepLine {
+            number: 3;
+            text: @tr("Install to this drive, and only this one");
+            detail: ReadyState.disk;
+            warning: @tr("Delete or format only this one in setup. Your backup is on {}.", ReadyState.backup-drive);
+        }
+
+        StepLine {
+            number: 4;
+            text: @tr("After the install, open NGplus again");
+            detail: ReadyState.exe-path;
+        }
+    }
+
+    Panel {
+        title: @tr("Prepare the USB (optional)");
+        text: @tr("Skips the Microsoft account and privacy screens, makes a local account with no password, and opens NGplus when Windows is ready.");
+
+        if ReadyState.usb-searching: BusyLine {
+            text: @tr("Looking for a setup USB…");
+        }
+        if !ReadyState.usb-searching: HorizontalLayout {
+            spacing: 4px;
+            Text {
+                horizontal-stretch: 1;
+                text: ReadyState.usb-drive == "" ? @tr("No setup USB plugged in.") : ReadyState.usb-prepared ? @tr("{} · prepared", ReadyState.usb-drive) : ReadyState.usb-drive;
+                color: ReadyState.usb-drive == "" ? Theme.text-muted : Theme.text;
+                font-weight: ReadyState.usb-drive == "" ? 400 : 600;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+
+            LinkButton {
+                text: @tr("Look again");
+                enabled: ReadyState.usb-stage == 0;
+                clicked => {
+                    ReadyState.usb-rescan();
+                }
+            }
+        }
+        if ReadyState.usb-drive != "" && !ReadyState.usb-removing: AccountName {
+            enabled: ReadyState.usb-stage == 0;
+        }
+        if ReadyState.usb-stage == 1: Lines {
+            lines: ReadyState.usb-preview;
+        }
+        if ReadyState.usb-stage == 3: BusyLine {
+            text: @tr("Checking the USB…");
+        }
+        if ReadyState.usb-stage == 2: BusyLine {
+            text: ReadyState.usb-removing ? @tr("Removing…") : @tr("Writing to the USB…");
+        }
+        if ReadyState.usb-message != "": SmallText {
+            text: ReadyState.usb-message;
+            color: ReadyState.usb-error ? Theme.danger : Theme.success;
+        }
+
+        if ReadyState.usb-stage == 1: HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            PrimaryButton {
+                text: ReadyState.usb-removing ? @tr("Remove") : @tr("Prepare USB");
+                label: @tr("Confirm the USB change");
+                enabled: !JobState.locked;
+                clicked => {
+                    ReadyState.usb-confirm();
+                }
+            }
+
+            SecondaryButton {
+                text: @tr("Cancel");
+                clicked => {
+                    ReadyState.usb-cancel();
+                }
+            }
+        }
+        if ReadyState.usb-stage != 1: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            SecondaryButton {
+                text: ReadyState.usb-prepared ? @tr("Preview the update…") : @tr("Preview…");
+                label: @tr("Prepare USB");
+                enabled: ReadyState.usb-drive != "" && ReadyState.usb-stage == 0;
+                clicked => {
+                    ReadyState.usb-prepare();
+                }
+            }
+
+            if ReadyState.usb-prepared: VerticalLayout {
+                alignment: center;
+                LinkButton {
+                    text: @tr("Remove from USB");
+                    enabled: ReadyState.usb-stage == 0;
+                    clicked => {
+                        ReadyState.usb-remove();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ReadyScreen inherits Page {
+    callback go-back-up;
+
+    PageHeader {
+        title: ReadyState.has-backup ? @tr("Ready to reset") : @tr("Back up first");
+        subtitle: ReadyState.has-backup ? @tr("Choose how to reinstall Windows. NGplus helps you start; Windows does the rest.") : @tr("A reset wipes the Windows drive, and NGplus hasn't saved anything on this PC yet.");
+    }
+
+    if !ReadyState.has-backup: Notice {
+        kind: "warning";
+        title: @tr("No backup found");
+        text: @tr("Make one now, or plug in the drive that has it.");
+        VerticalLayout {
+            alignment: center;
+            PrimaryButton {
+                text: @tr("Go to Back up");
+                clicked => {
+                    root.go-back-up();
+                }
+            }
+        }
+    }
+
+    if ReadyState.has-backup && ReadyState.problems == "": Notice {
         kind: "success";
         title: @tr("Your progress is saved");
         text: ReadyState.summary;
     }
 
-    if ReadyState.backup-encrypted: Notice {
+    if ReadyState.has-backup && ReadyState.problems != "": Notice {
+        kind: "warning";
+        title: @tr("Saved, but not everything. The reset wipes what's missing.");
+        text: ReadyState.summary + "\n" + ReadyState.problems;
+    }
+
+    if ReadyState.has-backup && ReadyState.backup-encrypted: Notice {
         kind: "warning";
         title: @tr("Your backup drive is encrypted with BitLocker");
-        text: @tr("After the reset you need its recovery key (or its password) to open the backup. Save the key somewhere other than this PC first: account.microsoft.com/devices/recoverykey, or in an admin PowerShell run: manage-bde -protectors -get ") + ReadyState.backup-drive;
+        text: @tr("After the reset you need its recovery key (or its password) to open the backup. Save the key somewhere other than this PC first: account.microsoft.com/devices/recoverykey, or in an admin PowerShell run: manage-bde -protectors -get {}", ReadyState.backup-drive);
     }
 
-    Text {
-        text: @tr("Choose how to reinstall Windows");
-        font-size: 18px;
-        font-weight: 600;
-        color: Theme.text;
-    }
-
-    GridLayout {
-        spacing: Theme.card-gap;
-
-        WayCard {
-            row: 0;
-            col: 0;
-            rowspan: root.stacked ? 2 : 1;
-            horizontal-stretch: 1;
+    if ReadyState.has-backup: HorizontalLayout {
+        spacing: 12px;
+        OptionCard {
             title: @tr("From an ISO");
-            badge: @tr("RECOMMENDED");
-            text: @tr("No USB needed. Runs Windows setup from the ISO file.");
-
-            if ReadyState.searching: BusyLine {
-                text: @tr("Looking for ISO files…");
-            }
-            if !ReadyState.searching && ReadyState.iso-path != "": VerticalLayout {
-                spacing: 2px;
-                MutedText {
-                    text: ReadyState.iso-mounted ? @tr("Mounted") : @tr("Found");
-                    font-size: Theme.font-size-small;
-                }
-
-                Text {
-                    text: ReadyState.iso-path;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-
-                if ReadyState.iso-detail != "": MutedText {
-                    text: ReadyState.iso-detail;
-                    font-size: Theme.font-size-small;
-                }
-            }
-            if !ReadyState.searching && ReadyState.iso-path == "": VerticalLayout {
-                spacing: 6px;
-                MutedText {
-                    text: @tr("No Windows ISO found on your drives.");
-                }
-
-                HorizontalLayout {
-                    alignment: start;
-                    LinkButton {
-                        text: @tr("Download Windows 11 from Microsoft");
-                        clicked => {
-                            ReadyState.open-download();
-                        }
-                    }
-                }
-            }
-            if ReadyState.iso-error != "": Text {
-                text: ReadyState.iso-error;
-                color: Theme.danger;
-                wrap: word-wrap;
-                font-size: Theme.font-size-small;
-            }
-            Warning {
-                text: @tr("Start setup: choose Change what to keep → Nothing in setup. Reinstall from an ISO skips that page and asks where to install instead.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-
-            VerticalLayout {
-                spacing: 6px;
-                Text {
-                    text: @tr("Skip the Microsoft account (optional)");
-                    color: Theme.text;
-                    font-weight: 600;
-                }
-
-                MutedText {
-                    text: @tr("Also without internet. Makes a local account with no password, then opens NGplus. Setup installs Windows fresh: you pick the partition Windows is on now. Windows asks for admin permission twice: for NGplus, then for setup.");
-                    font-size: Theme.font-size-small;
-                    wrap: word-wrap;
-                }
-
-                if ReadyState.answer-present && ReadyState.answer-stage == 0: Text {
-                    text: @tr("The answer file is in place. Only setup started with Reinstall from an ISO uses it.");
-                    color: Theme.accent;
-                    wrap: word-wrap;
-                    font-size: Theme.font-size-small;
-                }
-                if !ReadyState.answer-removing: VerticalLayout {
-                    spacing: 4px;
-                    MutedText {
-                        text: @tr("Windows account name");
-                        font-size: Theme.font-size-small;
-                    }
-
-                    TextField {
-                        label: @tr("Windows account name");
-                        placeholder: @tr("e.g. Alex");
-                        text <=> ReadyState.usb-account;
-                        enabled: ReadyState.answer-stage == 0 && !ReadyState.iso-busy;
-                    }
-                }
-                if ReadyState.answer-stage == 1: VerticalLayout {
-                    spacing: 4px;
-                    for line in ReadyState.answer-preview: Text {
-                        text: line;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-size-small;
-                        wrap: word-wrap;
-                    }
-                }
-                if ReadyState.answer-stage == 2: BusyLine {
-                    text: ReadyState.answer-removing ? @tr("Removing…") : @tr("Writing the answer file and starting setup…");
-                }
-                if ReadyState.answer-message != "": Text {
-                    text: ReadyState.answer-message;
-                    color: ReadyState.answer-error ? Theme.danger : Theme.accent;
-                    wrap: word-wrap;
-                    font-size: Theme.font-size-small;
-                }
-            }
-
-            Rectangle {
-                vertical-stretch: 1;
-            }
-
-            if ReadyState.answer-stage == 1: HorizontalLayout {
-                spacing: 10px;
-                alignment: start;
-                PrimaryButton {
-                    text: ReadyState.answer-removing ? @tr("Remove") : @tr("Start setup");
-                    accessible-label: ReadyState.answer-removing ? @tr("Confirm removing the answer file") : @tr("Confirm and start setup");
-                    clicked => {
-                        ReadyState.answer-confirm();
-                    }
-                }
-
-                SecondaryButton {
-                    text: @tr("Cancel");
-                    clicked => {
-                        ReadyState.answer-cancel();
-                    }
-                }
-            }
-            if ReadyState.answer-stage != 1: VerticalLayout {
-                spacing: 10px;
-                // One per row: the cards can be as narrow as 240px.
-                HorizontalLayout {
-                    alignment: start;
-                    PrimaryButton {
-                        text: ReadyState.iso-mounted ? @tr("Start setup") : @tr("Mount & start setup");
-                        enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && ReadyState.answer-stage == 0;
-                        clicked => {
-                            ReadyState.mount-or-start();
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    alignment: start;
-                    SecondaryButton {
-                        text: @tr("Reinstall from an ISO…");
-                        accessible-label: @tr("Reinstall from an ISO without the Microsoft account");
-                        enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && ReadyState.answer-stage == 0;
-                        clicked => {
-                            ReadyState.answer-prepare();
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    alignment: start;
-                    LinkButton {
-                        text: @tr("Choose another ISO…");
-                        clicked => {
-                            ReadyState.browse-iso();
-                        }
-                    }
-                }
-
-                if ReadyState.answer-present: HorizontalLayout {
-                    alignment: start;
-                    LinkButton {
-                        text: @tr("Remove the answer file");
-                        enabled: ReadyState.answer-stage == 0;
-                        clicked => {
-                            ReadyState.answer-remove();
-                        }
-                    }
-                }
+            badge: @tr("Best");
+            text: @tr("No USB needed. Runs Windows setup from the file.");
+            selected: ReadyState.way == 0;
+            clicked => {
+                ReadyState.way = 0;
             }
         }
 
-        WayCard {
-            row: 0;
-            col: 1;
-            horizontal-stretch: 1;
+        OptionCard {
             title: @tr("Reset this PC");
             text: @tr("Built into Windows. Nothing to download first.");
-
-            StepLine {
-                number: 1;
-                text: @tr("Reset PC");
-            }
-
-            StepLine {
-                number: 2;
-                text: @tr("Remove everything");
-            }
-
-            StepLine {
-                number: 3;
-                text: @tr("Cloud download");
-            }
-
-            Warning {
-                text: @tr("Leave \"Delete files from all drives\" off. Your backup is on ") + ReadyState.backup-drive + ".";
-            }
-
-            Rectangle {
-                vertical-stretch: 1;
-            }
-
-            HorizontalLayout {
-                alignment: start;
-                SecondaryButton {
-                    text: @tr("Open Recovery settings");
-                    clicked => {
-                        ReadyState.open-recovery();
-                    }
-                }
-            }
-        }
-
-        WayCard {
-            row: root.stacked ? 1 : 0;
-            col: root.stacked ? 1 : 2;
-            horizontal-stretch: 1;
-            title: @tr("USB stick");
-            text: @tr("The cleanest install. Also works if Windows won't start.");
-
-            VerticalLayout {
-                spacing: 2px;
-                MutedText {
-                    text: @tr("Install only to this drive");
-                    font-size: Theme.font-size-small;
-                }
-
-                Text {
-                    text: ReadyState.disk;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-            }
-
-            Warning {
-                text: @tr("Delete or format only this one in setup.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-
-            VerticalLayout {
-                spacing: 6px;
-                Text {
-                    text: @tr("Prepare the USB (optional)");
-                    color: Theme.text;
-                    font-weight: 600;
-                }
-
-                MutedText {
-                    text: @tr("Skips the Microsoft account and privacy screens, makes a local account with no password, then opens NGplus.");
-                    font-size: Theme.font-size-small;
-                    wrap: word-wrap;
-                }
-
-                if ReadyState.usb-searching: BusyLine {
-                    text: @tr("Looking for a setup USB…");
-                }
-                if !ReadyState.usb-searching && ReadyState.usb-drive == "": HorizontalLayout {
-                    spacing: 4px;
-                    alignment: start;
-                    MutedText {
-                        text: @tr("No setup USB plugged in.");
-                        font-size: Theme.font-size-small;
-                    }
-
-                    LinkButton {
-                        text: @tr("Look again");
-                        clicked => {
-                            ReadyState.usb-rescan();
-                        }
-                    }
-                }
-                if ReadyState.usb-drive != "": Text {
-                    text: ReadyState.usb-drive + (ReadyState.usb-prepared ? @tr(" · prepared") : "");
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                if ReadyState.usb-drive != "" && !ReadyState.usb-removing: VerticalLayout {
-                    spacing: 4px;
-                    MutedText {
-                        text: @tr("Windows account name");
-                        font-size: Theme.font-size-small;
-                    }
-
-                    TextField {
-                        label: @tr("Windows account name");
-                        placeholder: @tr("e.g. Alex");
-                        text <=> ReadyState.usb-account;
-                        enabled: ReadyState.usb-stage == 0;
-                    }
-                }
-                if ReadyState.usb-stage == 1: VerticalLayout {
-                    spacing: 4px;
-                    for line in ReadyState.usb-preview: Text {
-                        text: line;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-size-small;
-                        wrap: word-wrap;
-                    }
-                }
-                if ReadyState.usb-stage == 2: BusyLine {
-                    text: ReadyState.usb-removing ? @tr("Removing…") : @tr("Writing to the USB…");
-                }
-                if ReadyState.usb-message != "": Text {
-                    text: ReadyState.usb-message;
-                    color: ReadyState.usb-error ? Theme.danger : Theme.accent;
-                    wrap: word-wrap;
-                    font-size: Theme.font-size-small;
-                }
-            }
-
-            Rectangle {
-                vertical-stretch: 1;
-            }
-
-            if ReadyState.usb-stage == 1: HorizontalLayout {
-                spacing: 10px;
-                alignment: start;
-                PrimaryButton {
-                    text: ReadyState.usb-removing ? @tr("Remove") : @tr("Prepare USB");
-                    accessible-label: @tr("Confirm the USB change");
-                    clicked => {
-                        ReadyState.usb-confirm();
-                    }
-                }
-
-                SecondaryButton {
-                    text: @tr("Cancel");
-                    clicked => {
-                        ReadyState.usb-cancel();
-                    }
-                }
-            }
-            if ReadyState.usb-stage != 1: VerticalLayout {
-                spacing: 4px;
-                HorizontalLayout {
-                    alignment: start;
-                    SecondaryButton {
-                        text: ReadyState.usb-prepared ? @tr("Update USB…") : @tr("Prepare USB…");
-                        accessible-label: @tr("Prepare USB");
-                        enabled: ReadyState.usb-drive != "" && ReadyState.usb-stage == 0;
-                        clicked => {
-                            ReadyState.usb-prepare();
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    alignment: start;
-                    if ReadyState.usb-prepared: LinkButton {
-                        text: @tr("Remove from USB");
-                        enabled: ReadyState.usb-stage == 0;
-                        clicked => {
-                            ReadyState.usb-remove();
-                        }
-                    }
-                    if !ReadyState.usb-prepared: LinkButton {
-                        text: @tr("Get Media Creation Tool");
-                        clicked => {
-                            ReadyState.open-download();
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Rectangle {
-        vertical-stretch: 1;
-    }
-
-    Footer {
-        text: @tr("After the reset, open ") + ReadyState.exe-path + @tr(" and choose After reset.");
-        SecondaryButton {
-            text: @tr("Back to Home");
+            selected: ReadyState.way == 1;
             clicked => {
-                root.go-home();
+                ReadyState.way = 1;
+            }
+        }
+
+        OptionCard {
+            title: @tr("USB stick");
+            text: @tr("The cleanest. Works even if Windows won't start.");
+            selected: ReadyState.way == 2;
+            clicked => {
+                ReadyState.way = 2;
+            }
+        }
+    }
+
+    if ReadyState.has-backup && ReadyState.way == 0: IsoWay { }
+    if ReadyState.has-backup && ReadyState.way == 1: RecoveryWay { }
+    if ReadyState.has-backup && ReadyState.way == 2: UsbWay { }
+}
+
+export component ReadyBar inherits VerticalLayout {
+    vertical-stretch: 0;
+    if ReadyState.has-backup && ReadyState.way != 2: ActionBar {
+        text: JobState.locked ? @tr("Wait for the running job to finish before you reset.") : @tr("Your backup stays on {}. Close your other programs first.", ReadyState.backup-drive);
+        if ReadyState.way == 0: PrimaryButton {
+            text: ReadyState.iso-busy ? @tr("Starting…") : ReadyState.iso-mounted ? @tr("Start setup") : @tr("Mount & start setup");
+            enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && ReadyState.answer-stage == 0 && !JobState.locked;
+            clicked => {
+                ReadyState.mount-or-start();
+            }
+        }
+        if ReadyState.way == 1: PrimaryButton {
+            text: @tr("Open Recovery settings");
+            enabled: !JobState.locked;
+            clicked => {
+                ReadyState.open-recovery();
             }
         }
     }

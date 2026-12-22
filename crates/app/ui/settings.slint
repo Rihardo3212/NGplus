@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { BusyLine, Card, CardTitle, Check, LinkButton, MutedText, Notice, PageHeader, PrimaryButton, SecondaryButton } from "components.slint";
+import { BusyLine, Card, CardTitle, Check, Divider, LinkButton, Page, PageHeader, PrimaryButton, SecondaryButton, Segmented, SmallText } from "components.slint";
 import { AppState, JobState } from "state.slint";
 
 export struct ProfileRow {
@@ -26,6 +26,8 @@ export global SettingsState {
     in-out property <[ProfileRow]> profiles;
     in-out property <string> profile-status;
     in-out property <[CreditRow]> credits;
+    // 0 = like Windows, 1 = light, 2 = dark
+    callback set-appearance(int);
     callback set-auto-check(bool);
     callback set-prereleases(bool);
     callback check-now();
@@ -42,43 +44,46 @@ component Row inherits HorizontalLayout {
     spacing: 12px;
     VerticalLayout {
         horizontal-stretch: 1;
-        spacing: 2px;
         alignment: center;
         Text {
             text: root.title;
             color: Theme.text;
-            font-weight: 600;
             wrap: word-wrap;
         }
 
-        if root.text != "": Text {
+        if root.text != "": SmallText {
             text: root.text;
-            color: Theme.text-muted;
-            font-size: Theme.font-size-small;
-            wrap: word-wrap;
         }
     }
 
-    @children
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
 }
 
-export component SettingsScreen inherits VerticalLayout {
+component Section inherits Card {
+    in property <string> title;
+    VerticalLayout {
+        padding: Theme.card-padding;
+        padding-top: 16px;
+        spacing: 12px;
+        CardTitle {
+            text: root.title;
+        }
+
+        @children
+    }
+}
+
+export component SettingsScreen inherits Page {
     in property <string> version;
     // The two columns side by side need about 970px; in a smaller window
     // the second one goes under the first.
     property <bool> stacked: Theme.window-width < 1200px;
-    padding-top: 40px;
-    padding-bottom: 32px;
-    padding-left: 48px;
-    padding-right: 48px;
-    spacing: 24px;
 
     PageHeader {
-        eyebrow: @tr("SETTINGS");
-        title: @tr("Settings and about");
-        subtitle: @tr("Updates, profiles, and the projects NGplus is built on.");
-        stages: [];
-        stage: 0;
+        title: @tr("Settings");
     }
 
     GridLayout {
@@ -89,57 +94,71 @@ export component SettingsScreen inherits VerticalLayout {
             col: 0;
             horizontal-stretch: 1;
             preferred-width: 200px;
-            spacing: 16px;
+            spacing: Theme.card-gap;
             alignment: start;
 
-            Card {
-                VerticalLayout {
-                    padding: Theme.card-padding;
-                    spacing: 14px;
-                    CardTitle {
-                        text: @tr("Updates");
+            Section {
+                title: @tr("Appearance");
+                Segmented {
+                    options: [@tr("Like Windows"), @tr("Light"), @tr("Dark")];
+                    current: Theme.appearance;
+                    chosen(i) => {
+                        SettingsState.set-appearance(i);
                     }
+                }
+            }
 
-                    Row {
-                        title: @tr("You have NGplus {}", root.version);
-                        // While downloading, show the same progress as the Home banner.
-                        text: AppState.update-status != "" ? AppState.update-status : SettingsState.update-status;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: end;
-                            VerticalLayout {
-                                alignment: center;
-                                SecondaryButton {
-                                    text: @tr("Check now");
-                                    enabled: !SettingsState.checking && !AppState.update-busy;
-                                    clicked => {
-                                        SettingsState.check-now();
-                                    }
-                                }
+            Section {
+                title: @tr("Updates");
+                Row {
+                    title: @tr("You have NGplus {}", root.version);
+                    // While downloading, show the same progress as on Home.
+                    text: AppState.update-status != "" ? AppState.update-status : SettingsState.update-status;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        SecondaryButton {
+                            text: @tr("Check now");
+                            enabled: !SettingsState.checking && !AppState.update-busy;
+                            clicked => {
+                                SettingsState.check-now();
                             }
+                        }
 
-                            if AppState.update-available: VerticalLayout {
-                                alignment: center;
-                                PrimaryButton {
-                                    // The status line next to it names the version.
-                                    text: @tr("Update");
-                                    enabled: !AppState.update-busy && !JobState.running;
-                                    clicked => {
-                                        AppState.update-now();
-                                    }
-                                }
+                        if AppState.update-available: PrimaryButton {
+                            // The status line next to it names the version.
+                            text: @tr("Update");
+                            enabled: !AppState.update-busy && !JobState.locked;
+                            clicked => {
+                                AppState.update-now();
                             }
                         }
                     }
+                }
 
-                    if SettingsState.checking: BusyLine {
-                        text: @tr("Asking GitHub…");
+                if SettingsState.checking: BusyLine {
+                    text: @tr("Asking GitHub…");
+                }
+
+                if SettingsState.notes != "": VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: SettingsState.notes-title;
+                        color: Theme.text;
+                        font-weight: 600;
                     }
 
+                    SmallText {
+                        text: SettingsState.notes;
+                    }
+                }
+
+                Divider { }
+
+                VerticalLayout {
                     Check {
                         text: @tr("Check for updates at startup");
                         checked: SettingsState.auto-check;
-                        box-size: 18px;
                         toggled => {
                             SettingsState.set-auto-check(!SettingsState.auto-check);
                         }
@@ -148,95 +167,68 @@ export component SettingsScreen inherits VerticalLayout {
                     Check {
                         text: @tr("Include test versions (pre-releases)");
                         checked: SettingsState.prereleases;
-                        box-size: 18px;
                         toggled => {
                             SettingsState.set-prereleases(!SettingsState.prereleases);
                         }
                     }
+                }
 
-                    MutedText {
-                        text: @tr("At most once a day, and never while a job runs. A download is checked against its SHA-256 checksum before the exe is replaced.");
-                        font-size: Theme.font-size-small;
-                    }
-
-                    if SettingsState.notes != "": VerticalLayout {
-                        spacing: 6px;
-                        Text {
-                            text: SettingsState.notes-title;
-                            color: Theme.accent;
-                            font-weight: 600;
-                        }
-
-                        Text {
-                            text: SettingsState.notes;
-                            color: Theme.text;
-                            font-size: Theme.font-size-small;
-                            wrap: word-wrap;
-                        }
-                    }
+                SmallText {
+                    text: @tr("At most once a day, and never while a job runs. A download is checked against its SHA-256 checksum before the exe is replaced.");
                 }
             }
 
-            Card {
-                VerticalLayout {
-                    padding: Theme.card-padding;
-                    spacing: 12px;
-                    CardTitle {
-                        text: @tr("Profile");
-                    }
+            Section {
+                title: @tr("Profile");
+                SmallText {
+                    text: @tr("A profile lists extra apps, folders, settings and the optimize preset. Share one as a .toml file.");
+                }
 
-                    MutedText {
-                        text: @tr("A profile lists extra apps, folders, settings and the optimize preset. Share one as a .toml file.");
-                        font-size: Theme.font-size-small;
+                for p[i] in SettingsState.profiles: Row {
+                    title: p.name;
+                    text: p.place;
+                    if p.active: Text {
+                        text: @tr("In use");
+                        color: Theme.success;
+                        font-weight: 600;
                     }
+                    if !p.active: SecondaryButton {
+                        compact: true;
+                        text: @tr("Use");
+                        label: @tr("Use {}", p.name);
+                        clicked => {
+                            SettingsState.choose-profile(i);
+                        }
+                    }
+                }
 
-                    for p[i] in SettingsState.profiles: Row {
-                        title: p.name;
-                        text: p.place;
-                        VerticalLayout {
-                            alignment: center;
-                            if p.active: Text {
-                                text: @tr("In use");
-                                color: Theme.accent;
-                                font-weight: 600;
-                            }
-                            if !p.active: SecondaryButton {
-                                text: @tr("Use");
-                                accessible-label: @tr("Use {}", p.name);
-                                clicked => {
-                                    SettingsState.choose-profile(i);
-                                }
-                            }
+                if SettingsState.profile-status != "": SmallText {
+                    text: SettingsState.profile-status;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    SecondaryButton {
+                        text: @tr("Import…");
+                        label: @tr("Import a profile");
+                        clicked => {
+                            SettingsState.import-profile();
                         }
                     }
 
-                    if SettingsState.profile-status != "": Text {
-                        text: SettingsState.profile-status;
-                        color: Theme.text-muted;
-                        font-size: Theme.font-size-small;
-                        wrap: word-wrap;
+                    SecondaryButton {
+                        text: @tr("Export…");
+                        label: @tr("Export the profile in use");
+                        clicked => {
+                            SettingsState.export-profile();
+                        }
                     }
 
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
-                        SecondaryButton {
-                            text: @tr("Import…");
-                            accessible-label: @tr("Import a profile");
-                            clicked => {
-                                SettingsState.import-profile();
-                            }
-                        }
-
-                        SecondaryButton {
-                            text: @tr("Export…");
-                            accessible-label: @tr("Export the profile in use");
-                            clicked => {
-                                SettingsState.export-profile();
-                            }
-                        }
-
-                        SecondaryButton {
+                    VerticalLayout {
+                        alignment: center;
+                        padding-left: 8px;
+                        LinkButton {
                             text: @tr("Community profiles");
                             clicked => {
                                 SettingsState.open("https://github.com/Rihardo3212/NGplus/tree/main/profiles/community");
@@ -252,85 +244,64 @@ export component SettingsScreen inherits VerticalLayout {
             col: root.stacked ? 0 : 1;
             horizontal-stretch: 1;
             preferred-width: 200px;
-            spacing: 16px;
+            spacing: Theme.card-gap;
             alignment: start;
 
-            Card {
-                VerticalLayout {
-                    padding: Theme.card-padding;
-                    spacing: 12px;
-                    CardTitle {
-                        text: @tr("About NGplus");
+            Section {
+                title: @tr("About NGplus");
+                Text {
+                    text: @tr("Fresh Windows. Keep your progress. Free and open source under the MIT License.");
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 20px;
+                    alignment: start;
+                    LinkButton {
+                        text: @tr("Source code");
+                        clicked => {
+                            SettingsState.open("https://github.com/Rihardo3212/NGplus");
+                        }
                     }
 
-                    Text {
-                        text: @tr("Fresh Windows. Keep your progress. Free and open source under the MIT License.");
-                        color: Theme.text;
-                        wrap: word-wrap;
+                    LinkButton {
+                        text: @tr("Releases");
+                        clicked => {
+                            SettingsState.open("https://github.com/Rihardo3212/NGplus/releases");
+                        }
                     }
 
-                    HorizontalLayout {
-                        spacing: 4px;
-                        alignment: start;
-                        LinkButton {
-                            text: @tr("Source code");
-                            clicked => {
-                                SettingsState.open("https://github.com/Rihardo3212/NGplus");
-                            }
+                    LinkButton {
+                        text: @tr("Report a problem");
+                        clicked => {
+                            SettingsState.open("https://github.com/Rihardo3212/NGplus/issues");
                         }
+                    }
 
-                        LinkButton {
-                            text: @tr("Releases");
-                            clicked => {
-                                SettingsState.open("https://github.com/Rihardo3212/NGplus/releases");
-                            }
-                        }
-
-                        LinkButton {
-                            text: @tr("Report a problem");
-                            clicked => {
-                                SettingsState.open("https://github.com/Rihardo3212/NGplus/issues");
-                            }
-                        }
-
-                        LinkButton {
-                            text: @tr("Log files");
-                            clicked => {
-                                SettingsState.open-logs();
-                            }
+                    LinkButton {
+                        text: @tr("Log files");
+                        clicked => {
+                            SettingsState.open-logs();
                         }
                     }
                 }
             }
 
-            Card {
-                VerticalLayout {
-                    padding: Theme.card-padding;
-                    spacing: 12px;
-                    CardTitle {
-                        text: @tr("Built with");
-                    }
-
-                    for c in SettingsState.credits: Row {
-                        title: c.name;
-                        text: c.what;
-                        VerticalLayout {
-                            alignment: center;
-                            LinkButton {
-                                text: @tr("Website");
-                                accessible-label: @tr("{} website", c.name);
-                                clicked => {
-                                    SettingsState.open(c.url);
-                                }
-                            }
+            Section {
+                title: @tr("Built with");
+                for c in SettingsState.credits: Row {
+                    title: c.name;
+                    text: c.what;
+                    LinkButton {
+                        text: @tr("Website");
+                        label: @tr("{} website", c.name);
+                        clicked => {
+                            SettingsState.open(c.url);
                         }
                     }
                 }
             }
         }
-    }
-
-    Rectangle {
-        vertical-stretch: 1;
     }
 }

@@ -1,221 +1,334 @@
 import { Theme } from "theme.slint";
 import { Icon, IconPaths } from "icons.slint";
+import { BlockMeter, Pressable } from "components.slint";
+import { AppState, JobState } from "state.slint";
 
-export enum Screen { home, before-reset, after-reset, debloat, drivers, health, settings }
+export enum Screen { home, before-reset, ready, after-reset, debloat, drivers, health, settings }
 
-component NavItem inherits Rectangle {
-    in property <string> label;
+component NavItem inherits Pressable {
+    in property <string> text;
+    in property <string> note;
     in property <string> icon;
     in property <bool> active;
     // A count shown on the right (PC Health findings); 0 hides it.
     in property <int> badge;
-    callback clicked;
 
-    height: Theme.control-height;
-    border-radius: Theme.radius-control;
-    background: root.active ? Theme.surface-raised : touch.has-hover ? Theme.surface-hover : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
+    label: root.text;
+    height: root.note == "" ? 38px : 50px;
+    background: root.active ? Theme.surface : root.hovered ? Theme.background : transparent;
+    // A button that can be "selected" loses its press action in Windows.
+    accessible-role: tab;
+    accessible-item-selectable: true;
     accessible-item-selected: root.active;
-    accessible-action-default => { root.clicked(); }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
 
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 12px;
+        padding-right: 10px;
         spacing: 12px;
 
         VerticalLayout {
             alignment: center;
             Icon {
                 icon: root.icon;
-                color: root.active ? Theme.accent : Theme.text-nav;
+                size: 18px;
+                color: root.active ? Theme.accent-text : Theme.text-muted;
             }
         }
 
-        Text {
+        VerticalLayout {
             horizontal-stretch: 1;
-            text: root.label;
-            color: root.active ? Theme.text-strong : Theme.text-nav;
-            font-weight: root.active ? 600 : 400;
-            vertical-alignment: center;
+            alignment: center;
+            Text {
+                text: root.text;
+                color: Theme.text;
+                font-weight: root.active ? 600 : 400;
+                overflow: elide;
+            }
+
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.text-muted;
+                font-size: Theme.font-size-tiny;
+                overflow: elide;
+            }
         }
 
         if root.badge > 0: VerticalLayout {
             alignment: center;
             Rectangle {
-                min-width: max(20px, count.preferred-width + 14px);
+                min-width: max(20px, count.preferred-width + 12px);
                 height: 20px;
-                border-radius: 10px;
-                background: Theme.warning;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: Theme.warning-border;
+                background: Theme.warning-tint;
                 count := Text {
                     text: root.badge;
-                    color: #241700;
+                    color: Theme.warning;
                     font-size: Theme.font-size-tiny;
-                    font-weight: 700;
+                    font-weight: 600;
                 }
             }
         }
     }
 }
 
+// One stop on the way through a reset. `status`: 0 = later, 1 = you are
+// here, 2 = done. The line leads on to the next stop.
+component Stop inherits Pressable {
+    in property <int> number;
+    in property <string> text;
+    in property <string> note;
+    in property <int> status;
+    in property <bool> active;
+    in property <bool> last;
+
+    label: root.text;
+    height: 54px;
+    background: root.active ? Theme.surface : root.hovered ? Theme.background : transparent;
+    accessible-description: root.note;
+    // A button that can be "selected" loses its press action in Windows.
+    accessible-role: tab;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.active;
+
+    if !root.last: Rectangle {
+        x: 20px;
+        y: 40px;
+        width: 2px;
+        // Reaches the next stop's block, over the gap between the two.
+        height: 26px;
+        background: root.status == 2 ? Theme.success : Theme.border-control;
+        opacity: root.status == 2 ? 1 : 0.5;
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 11px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 5px;
+                background: root.status == 2 ? Theme.success-tint : root.status == 1 ? Theme.accent : Theme.sidebar;
+                border-width: root.status == 1 ? 0 : 1.5px;
+                border-color: root.status == 2 ? Theme.success : Theme.border-control;
+                if root.status == 2: Icon {
+                    icon: IconPaths.check;
+                    size: 14px;
+                    color: Theme.success;
+                    thickness: 3px;
+                }
+                if root.status != 2: Text {
+                    text: root.number;
+                    color: root.status == 1 ? Theme.on-accent : Theme.text-muted;
+                    font-family: Theme.font-heading;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: root.text;
+                color: Theme.text;
+                font-weight: root.active || root.status == 1 ? 600 : 400;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.note;
+                color: root.status == 1 ? Theme.accent-text : Theme.text-muted;
+                font-size: Theme.font-size-tiny;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component GroupLabel inherits Text {
+    height: 34px;
+    x: 12px;
+    color: Theme.text-muted;
+    font-size: Theme.font-size-tiny;
+    font-weight: 600;
+    vertical-alignment: bottom;
+}
+
+// What's running, wherever you are; opens its page.
+component JobCard inherits Pressable {
+    vertical-stretch: 0;
+    label: @tr("Show the running job");
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.accent-border;
+    background: root.hovered ? Theme.surface-hover : Theme.surface;
+    enabled: JobState.running;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 7px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                horizontal-stretch: 1;
+                text: JobState.running ? JobState.title : JobState.busy;
+                color: Theme.text;
+                font-size: Theme.font-size-small;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            if JobState.running: Text {
+                text: round(JobState.overall * 100) + "%";
+                color: Theme.text;
+                font-family: Theme.font-heading;
+                font-size: Theme.font-size-small;
+                font-weight: 600;
+            }
+        }
+
+        if JobState.running: BlockMeter {
+            value: JobState.overall;
+            blocks: 16;
+            thickness: 10px;
+            label: JobState.title;
+        }
+        Text {
+            text: JobState.running ? JobState.eta : @tr("This can take a few minutes");
+            color: Theme.text-muted;
+            font-size: Theme.font-size-tiny;
+            overflow: elide;
+        }
+    }
+}
+
 export component Sidebar inherits Rectangle {
     in-out property <Screen> current;
-    in property <string> version;
-    in property <string> profile-name: "Default";
-    in property <int> health-count;
+    property <int> step: AppState.reset-step;
 
     width: Theme.sidebar-width;
     background: Theme.sidebar;
 
-    // Right-hand border
-    Rectangle {
-        x: parent.width - 1px;
-        width: 1px;
-        background: Theme.border;
-    }
-
     VerticalLayout {
-        padding-top: 24px;
-        padding-bottom: 24px;
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 4px;
+        padding-top: 18px;
+        padding-bottom: 14px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 2px;
 
-        // Logo
         HorizontalLayout {
-            padding-left: 10px;
-            padding-bottom: 22px;
+            padding-left: 8px;
+            padding-bottom: 14px;
             spacing: 10px;
             alignment: start;
 
             Image {
-                width: 34px;
-                height: 34px;
+                width: 28px;
+                height: 28px;
                 source: @image-url("../../../assets/logo.svg");
                 accessible-role: none;
             }
 
             Text {
                 text: "NGplus";
-                color: Theme.text-strong;
+                color: Theme.text;
                 font-family: Theme.font-heading;
-                font-size: 19px;
-                font-weight: 700;
+                font-size: 20px;
+                font-weight: 600;
                 vertical-alignment: center;
             }
         }
 
         NavItem {
-            label: @tr("Home");
+            text: @tr("Home");
             icon: IconPaths.home;
             active: root.current == Screen.home;
             clicked => { root.current = Screen.home; }
         }
-        NavItem {
-            label: @tr("Before reset");
-            icon: IconPaths.download;
+
+        Rectangle {
+            height: 34px;
+            GroupLabel { text: @tr("Your reset"); }
+        }
+
+        Stop {
+            number: 1;
+            text: @tr("Back up");
+            note: AppState.step-notes[0];
+            status: root.step > 1 ? 2 : 1;
             active: root.current == Screen.before-reset;
             clicked => { root.current = Screen.before-reset; }
         }
-        NavItem {
-            label: @tr("After reset");
-            icon: IconPaths.upload;
+        Stop {
+            number: 2;
+            text: @tr("Reset Windows");
+            note: AppState.step-notes[1];
+            status: root.step > 2 ? 2 : root.step == 2 ? 1 : 0;
+            active: root.current == Screen.ready;
+            clicked => { root.current = Screen.ready; }
+        }
+        Stop {
+            number: 3;
+            text: @tr("Restore");
+            note: AppState.step-notes[2];
+            status: root.step > 3 ? 2 : root.step == 3 ? 1 : 0;
+            last: true;
             active: root.current == Screen.after-reset;
             clicked => { root.current = Screen.after-reset; }
         }
+
+        Rectangle {
+            height: 34px;
+            GroupLabel { text: @tr("Keep it fresh"); }
+        }
+
         NavItem {
-            label: @tr("Debloat & Optimize");
-            icon: IconPaths.lightning;
+            text: @tr("Debloat & Optimize");
+            icon: IconPaths.bolt;
             active: root.current == Screen.debloat;
             clicked => { root.current = Screen.debloat; }
         }
         NavItem {
-            label: @tr("Drivers");
+            text: @tr("Drivers");
             icon: IconPaths.chip;
             active: root.current == Screen.drivers;
             clicked => { root.current = Screen.drivers; }
         }
         NavItem {
-            label: @tr("PC Health");
+            text: @tr("PC Health");
             icon: IconPaths.pulse;
-            badge: root.health-count;
+            badge: AppState.health-count;
             active: root.current == Screen.health;
             clicked => { root.current = Screen.health; }
         }
 
         Rectangle {
             vertical-stretch: 1;
-            min-height: 24px;
         }
 
-        // Active profile; opens Settings.
-        Rectangle {
-            background: profile-touch.has-hover ? Theme.surface-hover : Theme.surface;
-            border-radius: Theme.radius-button;
-            border-width: 1px;
-            border-color: root.current == Screen.settings ? Theme.accent-border : Theme.border;
-            accessible-role: button;
-            accessible-label: @tr("Profile: {}", root.profile-name);
-            accessible-action-default => { root.current = Screen.settings; }
-            profile-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.current = Screen.settings; }
-            }
-            VerticalLayout {
-                padding: 12px;
-                spacing: 4px;
-                Text {
-                    text: @tr("Profile");
-                    color: Theme.text-muted;
-                    font-size: Theme.font-size-tiny;
-                }
-
-                Text {
-                    text: root.profile-name;
-                    color: Theme.text;
-                    font-weight: 600;
-                }
+        if JobState.locked: JobCard {
+            clicked => {
+                root.current = JobState.owner == "before" ? Screen.before-reset
+                    : JobState.owner == "after" ? Screen.after-reset
+                    : JobState.owner == "debloat" ? Screen.debloat
+                    : Screen.health;
             }
         }
 
-        HorizontalLayout {
-            spacing: 4px;
-            alignment: start;
-            Text {
-                text: root.version + " ·";
-                color: Theme.text-muted;
-                font-size: Theme.font-size-tiny;
-                vertical-alignment: center;
-            }
+        if JobState.locked: Rectangle { height: 6px; }
 
-            Rectangle {
-                min-width: about-label.preferred-width;
-                accessible-role: button;
-                accessible-label: @tr("About");
-                accessible-action-default => { root.current = Screen.settings; }
-                about-label := Text {
-                    text: @tr("About");
-                    color: about-touch.has-hover ? Theme.accent : Theme.text-muted;
-                    font-size: Theme.font-size-tiny;
-                    vertical-alignment: center;
-                }
-                about-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.current = Screen.settings; }
-                }
-            }
-
-            Text {
-                text: "· " + @tr("Made with Slint");
-                color: Theme.text-muted;
-                font-size: Theme.font-size-tiny;
-                vertical-alignment: center;
-            }
+        NavItem {
+            text: @tr("Settings");
+            note: @tr("{} profile · {}", AppState.profile-name, AppState.version);
+            icon: IconPaths.sliders;
+            active: root.current == Screen.settings;
+            clicked => { root.current = Screen.settings; }
         }
     }
 }

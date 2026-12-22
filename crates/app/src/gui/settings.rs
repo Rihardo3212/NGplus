@@ -4,13 +4,13 @@
 use std::cell::RefCell;
 
 use ngplus_core::profile::{self, ProfileEntry};
-use ngplus_core::settings::Settings;
+use ngplus_core::settings::{Appearance, Settings};
 use ngplus_core::update::{self, Release};
 use slint::{ComponentHandle, SharedString};
 
 use super::jobrun;
 use super::util::model;
-use crate::{AppState, AppWindow, CreditRow, ProfileRow, Screen, SettingsState};
+use crate::{AppState, AppWindow, CreditRow, ProfileRow, Screen, SettingsState, Theme};
 
 thread_local! {
     /// The newer release found by the last check.
@@ -18,7 +18,7 @@ thread_local! {
     static PROFILES: RefCell<Vec<ProfileEntry>> = const { RefCell::new(Vec::new()) };
 }
 
-const CREDITS: [(&str, &str, &str); 6] = [
+const CREDITS: [(&str, &str, &str); 4] = [
     (
         "Slint",
         "The user interface toolkit (royalty-free license)",
@@ -33,16 +33,6 @@ const CREDITS: [(&str, &str, &str); 6] = [
         "Windows Package Manager",
         "winget, which reinstalls your apps (Microsoft, MIT)",
         "https://github.com/microsoft/winget-cli",
-    ),
-    (
-        "Inter",
-        "Body font by Rasmus Andersson (SIL Open Font License)",
-        "https://rsms.me/inter/",
-    ),
-    (
-        "Space Grotesk",
-        "Heading font by Florian Karsten (SIL Open Font License)",
-        "https://github.com/floriankarsten/space-grotesk",
     ),
     (
         "Rust",
@@ -67,6 +57,21 @@ pub fn init(ui: &AppWindow) {
     state.on_open_logs(|| {
         if let Ok(dir) = ngplus_core::paths::log_dir() {
             super::open_url(&dir.display().to_string());
+        }
+    });
+
+    let weak = ui.as_weak();
+    state.on_set_appearance(move |i| {
+        let appearance = match i {
+            1 => Appearance::Light,
+            2 => Appearance::Dark,
+            _ => Appearance::System,
+        };
+        let mut s = Settings::load();
+        s.appearance = appearance;
+        save(&s);
+        if let Some(ui) = weak.upgrade() {
+            apply_appearance(&ui, appearance);
         }
     });
 
@@ -211,6 +216,17 @@ pub fn on_enter(ui: &AppWindow) {
     fill_profiles(ui, String::new());
 }
 
+/// Switches the window to light or dark, or back to what Windows uses.
+pub fn apply_appearance(ui: &AppWindow, appearance: Appearance) {
+    let theme = ui.global::<Theme>();
+    theme.set_appearance(match appearance {
+        Appearance::System => 0,
+        Appearance::Light => 1,
+        Appearance::Dark => 2,
+    });
+    theme.invoke_apply();
+}
+
 fn fill_profiles(ui: &AppWindow, message: String) {
     let entries = profile::list_profiles();
     let active = Settings::load().load_profile();
@@ -299,6 +315,9 @@ fn update_now(ui: &AppWindow) {
         return;
     };
     app.set_update_busy(true);
+    // No job may start while the exe is being replaced: the restart at the
+    // end would cut it off.
+    jobrun::begin_busy(ui, "Updating NGplus");
     app.set_update_status(format!("Downloading {}…", release.tag_name).into());
     let screen = screen_key(ui.get_current_screen()).to_string();
     let weak = ui.as_weak();
@@ -321,6 +340,7 @@ fn update_now(ui: &AppWindow) {
             })
             .and_then(|exe| update::install(&exe));
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            jobrun::end_busy(&ui);
             let app = ui.global::<AppState>();
             match result {
                 Ok(()) => {
@@ -358,6 +378,7 @@ pub fn screen_key(screen: Screen) -> &'static str {
     match screen {
         Screen::Home => "home",
         Screen::BeforeReset => "before-reset",
+        Screen::Ready => "reset",
         Screen::AfterReset => "after-reset",
         Screen::Debloat => "debloat",
         Screen::Drivers => "drivers",
@@ -370,6 +391,7 @@ pub fn screen_from_key(key: &str) -> Option<Screen> {
     [
         Screen::Home,
         Screen::BeforeReset,
+        Screen::Ready,
         Screen::AfterReset,
         Screen::Debloat,
         Screen::Drivers,

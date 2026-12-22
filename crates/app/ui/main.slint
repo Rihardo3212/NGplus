@@ -1,26 +1,25 @@
-import "fonts/Inter.ttf";
-import "fonts/SpaceGrotesk.ttf";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { Dialog } from "components.slint";
 import { Screen, Sidebar } from "sidebar.slint";
 import { HomeScreen } from "home.slint";
 import { AppState, JobState, HomeItem, InfoRow } from "state.slint";
-import { BeforeScreen, BeforeState } from "before.slint";
-import { AfterScreen, AfterState } from "after.slint";
-import { ReadyState } from "ready.slint";
-import { DebloatScreen, DebloatState, OptGroup, OptRow } from "debloat.slint";
+import { BeforeBar, BeforeScreen, BeforeState } from "before.slint";
+import { ReadyBar, ReadyScreen, ReadyState } from "ready.slint";
+import { AfterBar, AfterScreen, AfterState } from "after.slint";
+import { DebloatBar, DebloatScreen, DebloatState, OptGroup, OptRow } from "debloat.slint";
 import { DriversScreen, DriversState, DriverRow, HwRow } from "drivers.slint";
-import { HealthScreen, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow } from "health.slint";
+import { HealthBar, HealthScreen, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow } from "health.slint";
 import { SettingsScreen, SettingsState, ProfileRow, CreditRow } from "settings.slint";
 
-export { Screen, AppState, JobState, HomeItem, InfoRow, BeforeState, AfterState, ReadyState, DebloatState, OptGroup, OptRow, DriversState, DriverRow, HwRow, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow, SettingsState, ProfileRow, CreditRow }
+export { Theme, Screen, AppState, JobState, HomeItem, InfoRow, BeforeState, AfterState, ReadyState, DebloatState, OptGroup, OptRow, DriversState, DriverRow, HwRow, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow, SettingsState, ProfileRow, CreditRow }
 
 export component AppWindow inherits Window {
     in-out property <Screen> current-screen: Screen.home;
     // The narrowest the shown screen can get, and the width it has. Tests
     // check that the first fits in the second at 1024×768, the smallest
-    // screen NGplus supports.
-    out property <length> page-min-width: page.min-width;
+    // screen NGplus supports. The bar under the page counts too.
+    out property <length> page-min-width: max(page.min-width, column.min-width);
     out property <length> page-width: page.width;
 
     // Fired whenever the visible screen changes.
@@ -28,6 +27,13 @@ export component AppWindow inherits Window {
 
     changed current-screen => {
         root.screen-changed(self.current-screen);
+        view.content-y = 0;
+    }
+
+    // A new stage starts at its top, not where the last one was scrolled to.
+    property <int> stages: BeforeState.stage + 10 * AfterState.stage + 100 * DebloatState.stage + 1000 * HealthState.stage;
+    changed stages => {
+        view.content-y = 0;
     }
 
     init => {
@@ -50,52 +56,61 @@ export component AppWindow inherits Window {
     HorizontalLayout {
         Sidebar {
             current <=> root.current-screen;
-            version: AppState.version;
-            profile-name: AppState.profile-name;
-            health-count: AppState.health-count;
         }
 
-        ScrollView {
+        column := VerticalLayout {
             horizontal-stretch: 1;
 
-            // No explicit min-height here: the ScrollView scrolls as far as
-            // this layout's own minimum height, and the layout already fills
-            // the view when the screen is short (so footers sit at the bottom).
-            page := VerticalLayout {
-                width: parent.visible-width;
+            view := ScrollView {
+                vertical-stretch: 1;
 
-                if root.current-screen == Screen.home: HomeScreen {
-                    navigate(screen) => {
-                        root.current-screen = screen;
+                // No explicit min-height here: the ScrollView scrolls as far
+                // as this layout's own minimum height.
+                page := VerticalLayout {
+                    width: parent.visible-width;
+                    alignment: start;
+
+                    if root.current-screen == Screen.home: HomeScreen {
+                        navigate(screen) => {
+                            root.current-screen = screen;
+                        }
                     }
-                }
-
-                if root.current-screen == Screen.before-reset: BeforeScreen {
-                    go-home => {
-                        root.current-screen = Screen.home;
+                    if root.current-screen == Screen.before-reset: BeforeScreen { }
+                    if root.current-screen == Screen.ready: ReadyScreen {
+                        go-back-up => {
+                            root.current-screen = Screen.before-reset;
+                        }
                     }
-                }
-
-                if root.current-screen == Screen.after-reset: AfterScreen {
-                    go-home => {
-                        root.current-screen = Screen.home;
+                    if root.current-screen == Screen.after-reset: AfterScreen { }
+                    if root.current-screen == Screen.debloat: DebloatScreen { }
+                    if root.current-screen == Screen.drivers: DriversScreen { }
+                    if root.current-screen == Screen.health: HealthScreen { }
+                    if root.current-screen == Screen.settings: SettingsScreen {
+                        version: AppState.version;
                     }
-                }
-
-                if root.current-screen == Screen.debloat: DebloatScreen {
-                    go-home => {
-                        root.current-screen = Screen.home;
-                    }
-                }
-
-                if root.current-screen == Screen.drivers: DriversScreen { }
-
-                if root.current-screen == Screen.health: HealthScreen { }
-
-                if root.current-screen == Screen.settings: SettingsScreen {
-                    version: AppState.version;
                 }
             }
+
+            if root.current-screen == Screen.before-reset: BeforeBar { }
+            if root.current-screen == Screen.ready: ReadyBar { }
+            if root.current-screen == Screen.after-reset: AfterBar { }
+            if root.current-screen == Screen.debloat: DebloatBar { }
+            if root.current-screen == Screen.health && HealthState.stage > 0: HealthBar { }
+        }
+    }
+
+    if JobState.close-asked && JobState.locked: Dialog {
+        title: @tr("Something is still running");
+        text: JobState.running
+            ? @tr("Closing NGplus now would leave it half done. It can stop after the file or app it's on; everything finished so far is kept.")
+            : @tr("Wait for it to finish, then close NGplus.");
+        stay-text: @tr("Keep it running");
+        leave-text: JobState.running ? @tr("Stop, then close") : "";
+        stay => {
+            JobState.close-asked = false;
+        }
+        leave => {
+            JobState.stop-and-close();
         }
     }
 }

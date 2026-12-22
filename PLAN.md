@@ -34,6 +34,8 @@
 
 ## 2. User flow
 
+> Since v0.21 the pages are called **Back up** (Before reset here), **Reset Windows** (Ready to reset) and **Restore** (After reset). See [design/README.md](design/README.md) for the current layout.
+
 ```mermaid
 flowchart LR
     A[Old Windows] -->|Before reset wizard| B[(Backup folder<br/>on HDD / USB)]

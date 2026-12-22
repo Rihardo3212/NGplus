@@ -21,14 +21,14 @@ fn sidebar_and_home_cards_navigate() {
     assert_eq!(ui.get_current_screen(), Screen::Home);
 
     let sidebar = [
-        ("Before reset", Screen::BeforeReset),
-        ("After reset", Screen::AfterReset),
+        ("Back up", Screen::BeforeReset),
+        ("Reset Windows", Screen::Ready),
+        ("Restore", Screen::AfterReset),
         ("Debloat & Optimize", Screen::Debloat),
         ("Drivers", Screen::Drivers),
         ("PC Health", Screen::Health),
-        ("About", Screen::Settings),
+        ("Settings", Screen::Settings),
         ("Home", Screen::Home),
-        ("Profile: Default", Screen::Settings),
     ];
     for (label, screen) in sidebar {
         press(&ui, label);
@@ -72,6 +72,36 @@ fn health_buttons_call_back() {
     press(&ui, "Take new snapshot");
     press(&ui, "Temp files");
     assert_eq!(*calls.borrow(), ["act 0 0", "snapshot", "clean 0"]);
+}
+
+#[test]
+fn a_running_job_can_be_found_again_and_guards_the_window() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let job = ui.global::<JobState>();
+    let stops = std::rc::Rc::new(std::cell::Cell::new(0));
+    let sink = stops.clone();
+    job.on_stop_and_close(move || sink.set(sink.get() + 1));
+    ui.show().unwrap();
+    let tick = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+
+    job.set_owner("before".into());
+    job.set_title("Backing up".into());
+    job.set_running(true);
+    tick();
+    press(&ui, "Show the running job");
+    assert_eq!(ui.get_current_screen(), Screen::BeforeReset);
+
+    // Closing asks first; "Keep it running" only closes the question.
+    job.set_close_asked(true);
+    tick();
+    press(&ui, "Keep it running");
+    assert!(!job.get_close_asked());
+    assert_eq!(stops.get(), 0);
+    job.set_close_asked(true);
+    tick();
+    press(&ui, "Stop, then close");
+    assert_eq!(stops.get(), 1);
 }
 
 #[test]
@@ -134,10 +164,11 @@ fn prepare_usb_buttons_call_back() {
     let sink = calls.clone();
     ready.on_usb_confirm(move || sink.borrow_mut().push("confirm".into()));
 
-    ui.global::<BeforeState>().set_stage(3);
+    ready.set_has_backup(true);
+    ready.set_way(2);
     // Nested `if`s are only built once the window is shown.
     ui.show().unwrap();
-    press(&ui, "Before reset");
+    press(&ui, "Reset Windows");
     // The account name typed in the field reaches the state.
     let field = ElementHandle::find_by_accessible_label(&ui, "Windows account name")
         .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::TextInput))
@@ -200,9 +231,6 @@ fn home_follows_the_reset_and_lists_findings() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = AppWindow::new().unwrap();
     let app = ui.global::<AppState>();
-    let resets = std::rc::Rc::new(std::cell::Cell::new(0));
-    let sink = resets.clone();
-    app.on_go_reset(move || sink.set(sink.get() + 1));
     let acts = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let sink = acts.clone();
     ui.global::<HealthState>()
@@ -218,7 +246,8 @@ fn home_follows_the_reset_and_lists_findings() {
     app.set_reset_step(2);
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
     press(&ui, "Get ready to reset");
-    assert_eq!(resets.get(), 1);
+    assert_eq!(ui.get_current_screen(), Screen::Ready);
+    press(&ui, "Home");
 
     // Step 3: reset since the backup.
     app.set_reset_step(3);

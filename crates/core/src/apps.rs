@@ -244,6 +244,28 @@ fn clean_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// A table line as console cells. winget pads its columns to what they take
+/// up on screen, where Chinese, Japanese and Korean letters are two cells
+/// wide, so counting letters would cut the row in the wrong places. The
+/// second cell of a wide letter is `None`.
+fn screen_cells(line: &str) -> Vec<Option<char>> {
+    use unicode_width::UnicodeWidthChar;
+    let mut cells = Vec::with_capacity(line.len());
+    for c in line.chars() {
+        match c.width() {
+            Some(2) => cells.extend([Some(c), None]),
+            // Combining marks and the like take no room of their own.
+            Some(0) => {}
+            _ => cells.push(Some(c)),
+        }
+    }
+    cells
+}
+
+fn blank(cell: &Option<char>) -> bool {
+    cell.is_some_and(char::is_whitespace)
+}
+
 /// Parses the fixed-width table printed by `winget list`. Works for any UI
 /// language, because columns are found from the header layout.
 pub fn parse_list(text: &str) -> Vec<ListedApp> {
@@ -257,22 +279,22 @@ pub fn parse_list(text: &str) -> Vec<ListedApp> {
     if dash_index == 0 {
         return Vec::new();
     }
-    let header: Vec<char> = lines[dash_index - 1].chars().collect();
+    let header = screen_cells(&lines[dash_index - 1]);
     let mut starts = Vec::new();
     for (i, c) in header.iter().enumerate() {
-        if !c.is_whitespace() && (i == 0 || header[i - 1].is_whitespace()) {
+        if !blank(c) && (i == 0 || blank(&header[i - 1])) {
             starts.push(i);
         }
     }
     if starts.len() < 3 {
         return Vec::new();
     }
-    let rows: Vec<Vec<char>> = lines[dash_index + 1..]
+    let rows: Vec<Vec<Option<char>>> = lines[dash_index + 1..]
         .iter()
         .filter(|l| !l.trim().is_empty())
-        .map(|l| l.chars().collect())
+        .map(|l| screen_cells(l))
         .collect();
-    let cell = |row: &[char], col: usize| -> String {
+    let cell = |row: &[Option<char>], col: usize| -> String {
         let start = starts[col].min(row.len());
         let end = starts
             .get(col + 1)
@@ -281,6 +303,7 @@ pub fn parse_list(text: &str) -> Vec<ListedApp> {
             .min(row.len());
         row[start..end]
             .iter()
+            .flatten()
             .collect::<String>()
             .trim()
             .to_string()
@@ -511,7 +534,10 @@ impl AppsBackup {
                 .into_iter()
                 .filter(|a| !skip.contains(&a.id.to_lowercase())),
         );
-        out.dedup_by(|a, b| a.id.eq_ignore_ascii_case(&b.id));
+        // `winget list` is sorted by name, so the same ID (an app installed
+        // for all users and for this one) isn't always next to itself.
+        let mut seen = BTreeSet::new();
+        out.retain(|a| seen.insert(a.id.to_lowercase()));
         out
     }
 
@@ -526,6 +552,7 @@ impl AppsBackup {
 
     fn installable(&self) -> Vec<&ListedApp> {
         let skip = self.skipped();
+        let mut seen = BTreeSet::new();
         self.listed
             .iter()
             .flatten()
@@ -534,6 +561,7 @@ impl AppsBackup {
                     && !skip.contains(&a.id.to_lowercase())
                     && !is_system_package(&a.id)
             })
+            .filter(|a| seen.insert(a.id.to_lowercase()))
             .collect()
     }
 
@@ -601,13 +629,17 @@ impl Step for AppsBackup {
 
         ctx.progress(0.3, "Exporting with winget…");
         let json_path = self.backup.winget_json();
+        // Exported next to the old list first: if winget fails, the list
+        // from an earlier backup must not pass for today's.
+        let fresh = json_path.with_file_name("winget-new.json");
+        let _ = std::fs::remove_file(&fresh);
         let mut cmd = winget_command();
         cmd.arg("export")
             .arg("-o")
-            .arg(&json_path)
+            .arg(&fresh)
             .args(["--accept-source-agreements", "--disable-interactivity"]);
         let out = process::run(cmd)?;
-        if !json_path.is_file() {
+        if !fresh.is_file() {
             return Err(Error::Command {
                 program: "winget export".into(),
                 message: process::first_line(&out.stdout)
@@ -616,6 +648,8 @@ impl Step for AppsBackup {
                     .into(),
             });
         }
+        std::fs::rename(&fresh, &json_path)
+            .map_err(|e| Error::io("could not write", &json_path, e))?;
         ctx.log(format!("winget export written to {}", json_path.display()));
         ctx.progress(0.8, "Writing app list…");
 
@@ -1096,6 +1130,43 @@ Microsoft Visual C++ 2015  ARP\\Machine\\X64\\{CCCC}                      14.40
 Notepad++ (64-bit x64)     Notepad++.Notepad++                        8.7                   winget
 Example Game Launcher      ARP\\User\\X64\\ExampleLauncher                 2.0
 ";
+
+    #[test]
+    fn wide_letters_dont_shift_the_columns() {
+        // As winget prints it: each of these letters takes two cells.
+        let text = "\
+Name                 Id                   Version Source
+---------------------------------------------------------
+微信                 Tencent.WeChat       4.0.1   winget
+網易雲音樂 3.1       NetEase.CloudMusic   3.1     winget
+Steam                Valve.Steam          2.10    winget
+";
+        let apps = parse_list(text);
+        let ids: Vec<&str> = apps.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["Tencent.WeChat", "NetEase.CloudMusic", "Valve.Steam"]);
+        assert_eq!(apps[0].name, "微信");
+        assert_eq!(apps[1].version, "3.1");
+        assert!(apps.iter().all(|a| a.source == "winget"));
+    }
+
+    #[test]
+    fn an_app_listed_twice_is_counted_once() {
+        let listed = |name: &str, id: &str| ListedApp {
+            name: name.into(),
+            id: id.into(),
+            version: "1".into(),
+            source: "winget".into(),
+        };
+        let mut step = AppsBackup::new(BackupDir::new("."), Vec::new());
+        // For all users and for this one, with another app in between.
+        step.listed = Some(vec![
+            listed("Example", "Example.App"),
+            listed("Middle", "Middle.App"),
+            listed("Example (User)", "example.app"),
+        ]);
+        assert_eq!(step.candidates().len(), 2);
+        assert_eq!(step.installable().len(), 2);
+    }
 
     #[test]
     fn parses_list_table_with_spinner() {

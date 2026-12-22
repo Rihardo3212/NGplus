@@ -38,7 +38,7 @@ pub struct Args {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Back up to a drive or folder (Before reset).
+    /// Back up to a drive or folder.
     Backup {
         /// Drive letter (D:) or backup folder.
         #[arg(long)]
@@ -53,7 +53,7 @@ pub enum Command {
         #[arg(long, short)]
         yes: bool,
     },
-    /// Restore from a backup folder (After reset).
+    /// Restore from a backup folder.
     Restore {
         /// Backup folder, e.g. D:\NewGamePlus. Found automatically if left out.
         #[arg(long)]
@@ -147,7 +147,7 @@ pub enum Command {
     /// Game folders Steam, Epic and GOG know about (what a backup
     /// remembers). Read-only unless --undo is given.
     Launchers {
-        /// Make Epic forget the games After reset re-linked (files stay).
+        /// Make Epic forget the games a restore re-linked (files stay).
         #[arg(long)]
         undo: bool,
         #[arg(long)]

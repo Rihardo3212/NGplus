@@ -1,13 +1,12 @@
-//! "After reset": find the backup, choose what to restore, preview, restore.
+//! "Restore": find the backup, choose what to restore, preview, restore.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use ngplus_core::apps::{ManualApp, SavedApps};
 use ngplus_core::backup_dir::{BackupDir, FoundBackup, Manifest, ago, find_backups, plural};
 use ngplus_core::folders::{Conflict, SavedFolder};
-use ngplus_core::job::{JobLog, Step, StepResult};
+use ngplus_core::job::{JobLog, StepResult};
 use ngplus_core::optimize::OptimizeChoice;
 use ngplus_core::paths::format_bytes;
 use ngplus_core::plan::{self, Part, RestoreOptions};
@@ -17,7 +16,8 @@ use ngplus_core::settings::Settings;
 use ngplus_core::tweaks::{Preset, SettingsRestore};
 use slint::{ComponentHandle, SharedString};
 
-use super::util::{card, model, section, strings, sync_model};
+use super::pending::{self, Pending};
+use super::util::{card, model, strings, sync_model};
 use super::{jobrun, refresh_home};
 use crate::{AfterState, AppWindow, BackupRow, CheckRow, Screen};
 
@@ -33,16 +33,42 @@ const CARDS: [(Part, &str); 8] = [
     (Part::OldWindows, "Remove the old Windows"),
 ];
 
+/// The profile picked in Settings: (file, built-in name).
+type ProfileChoice = (Option<String>, Option<String>);
+
+fn profile_choice(settings: &Settings) -> ProfileChoice {
+    (
+        settings.profile_path.clone(),
+        settings.profile_builtin.clone(),
+    )
+}
+
+/// What the picked backup holds, read once. Every tick draws the page
+/// again, and the backup may be on a USB drive that has to wake up.
+#[derive(Default)]
+struct Contents {
+    saves: bool,
+    /// Games installed on other drives; `None` when nothing was remembered.
+    library_games: Option<usize>,
+    /// How many settings the backup and the profile turn on.
+    settings: usize,
+}
+
 struct After {
     backups: Vec<FoundBackup>,
     selected: Option<usize>,
+    contents: Contents,
+    /// Bumped on every pick, so a slower, older one is ignored.
+    pick_gen: u32,
+    /// The profile picked in Settings when the backup was read.
+    profile_choice: ProfileChoice,
     saved: Option<Result<SavedApps, String>>,
     app_checked: Vec<bool>,
     checked: [bool; 8],
     /// `C:\Windows.old`, when it holds an old Windows.
     windows_old: Option<std::path::PathBuf>,
     profile: Profile,
-    steps: Arc<Mutex<Vec<Box<dyn Step>>>>,
+    steps: Pending,
     searching: bool,
     folders: Vec<SavedFolder>,
     folder_checked: Vec<bool>,
@@ -59,13 +85,16 @@ thread_local! {
     static STATE: RefCell<After> = RefCell::new(After {
         backups: Vec::new(),
         selected: None,
+        contents: Contents::default(),
+        pick_gen: 0,
+        profile_choice: (None, None),
         saved: None,
         app_checked: Vec::new(),
         // Removing the old Windows is never ticked by itself.
         checked: [true, true, true, true, true, true, true, false],
         windows_old: None,
         profile: Profile::built_in_default(),
-        steps: Arc::new(Mutex::new(Vec::new())),
+        steps: Pending::default(),
         searching: false,
         folders: Vec::new(),
         folder_checked: Vec::new(),
@@ -237,10 +266,20 @@ pub fn on_enter(ui: &AppWindow) {
     if ui.global::<AfterState>().get_stage() != 0 {
         return;
     }
-    with(|s| s.profile = Settings::load().load_profile());
-    let preset = with(|s| ngplus_core::optimize::profile_preset(&s.profile.optimize));
-    ui.global::<AfterState>()
-        .set_preset_index(preset_index(preset));
+    // Coming back keeps the picked backup with its profile and ticks, unless
+    // another profile was picked in Settings meanwhile.
+    let settings = Settings::load();
+    match with(|s| s.selected.map(|i| (i, s.profile_choice.clone()))) {
+        Some((i, choice)) if choice != profile_choice(&settings) => pick(ui, i),
+        Some(_) => {}
+        None => {
+            let profile = settings.load_profile();
+            let preset = ngplus_core::optimize::profile_preset(&profile.optimize);
+            with(|s| s.profile = profile);
+            ui.global::<AfterState>()
+                .set_preset_index(preset_index(preset));
+        }
+    }
     let old = ngplus_core::old_windows::find();
     ui.global::<AfterState>().set_windows_old(
         old.as_ref()
@@ -350,29 +389,100 @@ fn browse(ui: &AppWindow) {
     });
 }
 
+/// Selects a backup and reads what's in it on a worker thread.
 fn pick(ui: &AppWindow, index: usize) {
-    let Some(found) = with(|s| s.backups.get(index).cloned()) else {
+    let Some((found, gen_)) = with(|s| {
+        let found = s.backups.get(index).cloned()?;
+        s.pick_gen += 1;
+        Some((found, s.pick_gen))
+    }) else {
         return;
     };
     let state = ui.global::<AfterState>();
     state.set_backup_index(index as i32);
+    state.set_opening(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let settings = Settings::load();
+        // A fresh Windows has no profile picked yet: use the backup's.
+        let (profile, from_backup) = settings.restore_profile(&found.dir);
+        let mut ids = SettingsRestore::wanted_ids(&found.dir, &profile.tweaks.enable);
+        ids.iter_mut().for_each(|id| *id = id.to_lowercase());
+        ids.sort();
+        ids.dedup();
+        let picked = Picked {
+            index,
+            choice: profile_choice(&settings),
+            profile,
+            from_backup,
+            saved: ngplus_core::apps::read_saved(&found.dir).map_err(|e| e.to_string()),
+            folders: ngplus_core::folders::read_saved(&found.dir)
+                .map(|f| f.folders)
+                .unwrap_or_default(),
+            contents: Contents {
+                saves: SavesRestore::has_saves(&found.dir),
+                library_games: ngplus_core::launchers::read_saved(&found.dir)
+                    .ok()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| l.game_count()),
+                settings: ids.len(),
+            },
+            found,
+        };
+        let root = picked.found.dir.root().to_path_buf();
+        let talon_weak = weak.clone();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if with(|s| s.pick_gen) == gen_ {
+                show_picked(&ui, picked);
+            }
+        });
+        check_talon(talon_weak, None, Some(root));
+    });
+}
+
+/// What [`pick`] read.
+struct Picked {
+    index: usize,
+    choice: ProfileChoice,
+    profile: Profile,
+    from_backup: bool,
+    saved: Result<SavedApps, String>,
+    folders: Vec<SavedFolder>,
+    contents: Contents,
+    found: FoundBackup,
+}
+
+fn show_picked(ui: &AppWindow, picked: Picked) {
+    let Picked {
+        index,
+        choice,
+        profile,
+        from_backup,
+        saved,
+        folders,
+        contents,
+        found,
+    } = picked;
+    let state = ui.global::<AfterState>();
+    state.set_opening(false);
     let when = found
         .manifest
         .updated_at()
         .map(|w| format!(" · backed up {}", ago(w)))
         .unwrap_or_default();
-    // A fresh Windows has no profile picked yet: use the backup's.
-    let (profile, from_backup) = Settings::load().restore_profile(&found.dir);
     let profile_note = if from_backup {
         format!(" · {} profile from the backup", profile.name)
     } else {
         String::new()
     };
     let preset = ngplus_core::optimize::profile_preset(&profile.optimize);
-    with(|s| s.profile = profile);
+    with(|s| {
+        s.profile = profile;
+        s.profile_choice = choice;
+        s.contents = contents;
+    });
     state.set_preset_index(preset_index(preset));
     state.set_source(format!("From {}{when}{profile_note}", found.dir.root().display()).into());
-    let saved = ngplus_core::apps::read_saved(&found.dir).map_err(|e| e.to_string());
     with(|s| {
         s.app_checked = match &saved {
             Ok(apps) => {
@@ -392,15 +502,10 @@ fn pick(ui: &AppWindow, index: usize) {
         };
         s.saved = Some(saved);
         s.selected = Some(index);
-        s.folders = ngplus_core::folders::read_saved(&found.dir)
-            .map(|f| f.folders)
-            .unwrap_or_default();
+        s.folders = folders;
         s.folder_checked = vec![true; s.folders.len()];
     });
     render(ui);
-    let weak = ui.as_weak();
-    let root = found.dir.root().to_path_buf();
-    std::thread::spawn(move || check_talon(weak, None, Some(root)));
 }
 
 /// Finds Talon (the picked file, the one remembered, or one in the backup
@@ -507,10 +612,7 @@ fn render(ui: &AppWindow) {
             if *part == Part::Saves
                 && let Some(found) = s.selected.and_then(|i| s.backups.get(i))
             {
-                let saves = SavesRestore::has_saves(&found.dir);
-                let libraries = ngplus_core::launchers::read_saved(&found.dir)
-                    .ok()
-                    .filter(|l| !l.is_empty());
+                let saves = s.contents.saves;
                 if saves {
                     let games = found.manifest.games.unwrap_or(0);
                     c.count = plural(games, "game").into();
@@ -520,10 +622,10 @@ fn render(ui: &AppWindow) {
                     )
                     .into();
                 }
-                if let Some(l) = &libraries {
+                if let Some(count) = s.contents.library_games {
                     let text = format!(
                         "{} installed on other drives: Epic re-linked, steps for Steam and GOG",
-                        plural(l.game_count(), "game")
+                        plural(count, "game")
                     );
                     c.note = if saves {
                         format!("{} · {text}", c.note).into()
@@ -531,17 +633,17 @@ fn render(ui: &AppWindow) {
                         text.into()
                     };
                 }
-                if !saves && libraries.is_none() {
+                if !saves && s.contents.library_games.is_none() {
                     c.error = "This backup has no game saves.".into();
                     c.checked = false;
                 }
             }
-            if let Some(found) = s.selected.and_then(|i| s.backups.get(i)) {
+            if s.selected.is_some() {
                 if *part == Part::Folders {
                     folders_card(&mut c, s);
                 }
                 if *part == Part::Settings {
-                    settings_card(&mut c, s, found);
+                    settings_card(&mut c, s);
                 }
                 if *part == Part::Drivers {
                     c.note = "Installs the NVIDIA app or Intel Driver & Support Assistant when they fit this PC, and lists the right driver pages at the end.".into();
@@ -620,17 +722,13 @@ fn folders_card(c: &mut crate::CategoryCard, s: &After) {
     c.note = format!("{} · put back where they were; {what}", format_bytes(bytes)).into();
 }
 
-fn settings_card(c: &mut crate::CategoryCard, s: &After, found: &FoundBackup) {
-    let mut ids = SettingsRestore::wanted_ids(&found.dir, &s.profile.tweaks.enable);
-    ids.iter_mut().for_each(|id| *id = id.to_lowercase());
-    ids.sort();
-    ids.dedup();
-    if ids.is_empty() {
+fn settings_card(c: &mut crate::CategoryCard, s: &After) {
+    if s.contents.settings == 0 {
         c.error = "No settings to apply from this backup or your profile.".into();
         c.checked = false;
         return;
     }
-    c.count = plural(ids.len(), "setting").into();
+    c.count = plural(s.contents.settings, "setting").into();
     c.note = "Only the ones not on yet are changed. Each one can be undone.".into();
 }
 
@@ -673,11 +771,7 @@ fn options(s: &After, preset: Preset) -> Option<RestoreOptions> {
         .filter(|(i, (part, _))| part.available() && s.checked[*i])
         .map(|(_, (part, _))| *part)
         .filter(|p| *p != Part::Apps || matches!(s.saved, Some(Ok(_))))
-        .filter(|p| {
-            *p != Part::Saves
-                || SavesRestore::has_saves(&found.dir)
-                || ngplus_core::launchers::has_data(&found.dir)
-        })
+        .filter(|p| *p != Part::Saves || s.contents.saves || s.contents.library_games.is_some())
         .filter(|p| *p != Part::Folders || s.folder_checked.iter().any(|c| *c))
         .filter(|p| *p != Part::OldWindows || s.windows_old.is_some())
         .collect();
@@ -716,33 +810,35 @@ fn options(s: &After, preset: Preset) -> Option<RestoreOptions> {
 
 fn make_preview(ui: &AppWindow) {
     let preset = preset_at(ui.global::<AfterState>().get_preset_index());
-    let Some((opts, slot)) = with(|s| options(s, preset).map(|o| (o, s.steps.clone()))) else {
+    let Some(opts) = with(|s| options(s, preset)) else {
         return;
     };
+    prepare(ui, "Restore", move || plan::restore_steps(&opts));
+}
+
+/// Builds the steps on a worker thread and shows their previews.
+fn prepare(
+    ui: &AppWindow,
+    name: &'static str,
+    steps: impl FnOnce() -> ngplus_core::Result<Vec<Box<dyn ngplus_core::job::Step>>> + Send + 'static,
+) {
+    let pending = with(|s| s.steps.clone());
+    let ticket = pending.begin();
     let state = ui.global::<AfterState>();
     state.set_stage(2);
     state.set_preparing(true);
+    state.set_can_run(false);
     state.set_preview(model(Vec::new()));
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let mut sections = Vec::new();
-        match plan::restore_steps(&opts) {
-            Ok(mut steps) => {
-                for step in steps.iter_mut() {
-                    let result = step.preview().map_err(|e| e.to_string());
-                    sections.push((step.title(), result));
-                }
-                // A drive too full for the restore: say so before it starts.
-                if let Some(p) = ngplus_core::job::space_preview(steps.iter().map(|s| s.as_ref())) {
-                    sections.insert(0, ("Free space".to_string(), Ok(p)));
-                }
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = steps;
-            }
-            Err(e) => sections.push(("Restore".to_string(), Err(e.to_string()))),
-        }
+        let shown = pending::build(&pending, ticket, name, steps);
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            if !pending.is_newest(ticket) {
+                return;
+            }
             let state = ui.global::<AfterState>();
-            state.set_preview(model(sections.iter().map(|(t, r)| section(t, r)).collect()));
+            state.set_preview(shown.sections());
+            state.set_can_run(shown.can_run);
             state.set_preparing(false);
         });
     });
@@ -753,9 +849,8 @@ fn run(ui: &AppWindow) {
         return;
     }
     let Some((steps, backup)) = with(|s| {
-        let steps = std::mem::take(&mut *s.steps.lock().unwrap_or_else(|e| e.into_inner()));
         let backup = s.backups.get(s.selected?)?.dir.clone();
-        Some((steps, backup))
+        Some((s.steps.take(), backup))
     }) else {
         return;
     };
@@ -771,7 +866,7 @@ fn run(ui: &AppWindow) {
     }
     ui.global::<AfterState>().set_stage(3);
     ui.global::<AfterState>().set_retry_count(0);
-    jobrun::start(ui, "after", steps, log, |ui, outcome| {
+    jobrun::start(ui, "after", "Restoring", steps, log, |ui, outcome| {
         tracing::info!(
             ok = outcome.all_ok(),
             cancelled = outcome.cancelled,
@@ -804,37 +899,20 @@ fn run(ui: &AppWindow) {
 }
 
 /// "Retry failed apps": a preview of installing just those apps again. The
-/// usual "Restore now" button then runs it.
+/// usual "Start restore" button then runs it.
 fn retry_preview(ui: &AppWindow) {
     if jobrun::is_running(ui) {
         return;
     }
-    let Some((backup, profile, ids, slot)) = with(|s| {
+    let Some((backup, profile, ids)) = with(|s| {
         let backup = s.backups.get(s.selected?)?.dir.clone();
-        (!s.retry.is_empty()).then(|| (backup, s.profile.clone(), s.retry.clone(), s.steps.clone()))
+        (!s.retry.is_empty()).then(|| (backup, s.profile.clone(), s.retry.clone()))
     }) else {
         return;
     };
-    let state = ui.global::<AfterState>();
-    state.set_stage(2);
-    state.set_preparing(true);
-    state.set_preview(model(Vec::new()));
-    let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        let sections = match plan::retry_apps_step(&backup, &profile, &ids) {
-            Ok(mut step) => {
-                let result = step.preview().map_err(|e| e.to_string());
-                let title = step.title();
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = vec![Box::new(step)];
-                vec![(title, result)]
-            }
-            Err(e) => vec![("Retry failed apps".to_string(), Err(e.to_string()))],
-        };
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            let state = ui.global::<AfterState>();
-            state.set_preview(model(sections.iter().map(|(t, r)| section(t, r)).collect()));
-            state.set_preparing(false);
-        });
+    prepare(ui, "Retry failed apps", move || {
+        let step = plan::retry_apps_step(&backup, &profile, &ids)?;
+        Ok(vec![Box::new(step) as Box<dyn ngplus_core::job::Step>])
     });
 }
 

@@ -6,12 +6,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use ngplus_core::job::{self, Event, JobLog, ManualItem, Step, StepResult};
-use slint::{ComponentHandle, SharedString};
+use slint::{CloseRequestResponse, ComponentHandle, SharedString};
 
 use super::util::{model, strings};
-use crate::{AppWindow, JobState, ManualRow, StepRow};
+use crate::{
+    AfterState, AppWindow, BeforeState, DebloatState, HealthState, JobState, ManualRow, StepRow,
+};
 
 static CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+/// "Stop, then close" was chosen: close the window once the job has ended.
+static CLOSE_AFTER: AtomicBool = AtomicBool::new(false);
 
 const LOG_LINES: usize = 10;
 
@@ -29,25 +34,105 @@ impl Outcome {
                 .iter()
                 .all(|r| matches!(r, Some(StepResult::Done(_))))
     }
+
+    /// Everything that isn't done: steps that failed, never ran or were
+    /// stopped, and what finished steps couldn't do (a file in use).
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.cancelled {
+            out.push("It was stopped before it finished.".to_string());
+        }
+        for result in self.results.iter().flatten() {
+            match result {
+                StepResult::Done(report) => out.extend(report.warnings.iter().cloned()),
+                StepResult::Failed(why) => out.push(why.clone()),
+                StepResult::Skipped(_) => {}
+            }
+        }
+        out
+    }
 }
 
-/// Hooks up the Cancel button and links. Call once at startup.
+/// Hooks up Cancel, links and closing the window. Call once at startup.
 pub fn init(ui: &AppWindow) {
     let state = ui.global::<JobState>();
     let weak = ui.as_weak();
     state.on_cancel(move || {
-        if let Some(flag) = CANCEL.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            flag.store(true, Ordering::Relaxed);
-        }
         if let Some(ui) = weak.upgrade() {
-            ui.global::<JobState>().set_cancel_requested(true);
+            cancel(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    state.on_stop_and_close(move || {
+        if let Some(ui) = weak.upgrade() {
+            CLOSE_AFTER.store(true, Ordering::Relaxed);
+            ui.global::<JobState>().set_close_asked(false);
+            cancel(&ui);
         }
     });
     state.on_open_url(|url| super::open_url(&url));
+
+    // Closing the window ends the program, which would cut a copy or an
+    // install off in the middle. Ask first.
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        let Some(ui) = weak.upgrade() else {
+            return CloseRequestResponse::HideWindow;
+        };
+        let state = ui.global::<JobState>();
+        if !state.get_locked() {
+            return CloseRequestResponse::HideWindow;
+        }
+        tracing::info!("asked to close while something runs");
+        state.set_close_asked(true);
+        CloseRequestResponse::KeepWindowShown
+    });
 }
 
+fn cancel(ui: &AppWindow) {
+    if let Some(flag) = CANCEL.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        flag.store(true, Ordering::Relaxed);
+    }
+    ui.global::<JobState>().set_cancel_requested(true);
+}
+
+/// A job, or a single step such as writing the setup USB, is running.
 pub fn is_running(ui: &AppWindow) -> bool {
-    ui.global::<JobState>().get_running()
+    ui.global::<JobState>().get_locked()
+}
+
+/// Marks a single step without its own progress page as running (`what` is
+/// shown in the sidebar), so nothing else starts and the window asks before
+/// it closes. Pair it with [`end_busy`].
+pub fn begin_busy(ui: &AppWindow, what: &str) {
+    ui.global::<JobState>().set_busy(what.into());
+}
+
+pub fn end_busy(ui: &AppWindow) {
+    let state = ui.global::<JobState>();
+    state.set_busy(SharedString::new());
+    state.set_close_asked(false);
+}
+
+/// The job pages all show the same [`JobState`]. One still showing the end
+/// of an earlier job goes back to its start, or it would show this one.
+fn leave_finished_pages(ui: &AppWindow, owner: &str) {
+    let before = ui.global::<BeforeState>();
+    if owner != "before" && before.get_stage() == 2 {
+        before.set_stage(0);
+    }
+    let after = ui.global::<AfterState>();
+    if owner != "after" && after.get_stage() == 3 {
+        after.set_stage(0);
+    }
+    let debloat = ui.global::<DebloatState>();
+    if owner != "debloat" && debloat.get_stage() == 2 {
+        debloat.set_stage(0);
+    }
+    let health = ui.global::<HealthState>();
+    if owner != "health" && health.get_stage() == 2 {
+        health.set_stage(0);
+    }
 }
 
 #[derive(Clone)]
@@ -94,22 +179,48 @@ fn apply(ui: &AppWindow, s: Snapshot) {
 }
 
 fn eta_text(start: Instant, overall: f32) -> String {
-    if overall < 0.05 {
+    left_text(start.elapsed().as_secs_f32(), overall)
+}
+
+/// A guess from the time so far; none while it would be a wild one.
+fn left_text(elapsed: f32, overall: f32) -> String {
+    if overall < 0.05 || (elapsed < 10.0 && overall < 0.5) {
         return "Working…".into();
     }
-    let elapsed = start.elapsed().as_secs_f32();
     let left = elapsed * (1.0 - overall) / overall;
     match left as u64 {
-        0..45 => "Almost done".into(),
+        0..45 if overall >= 0.8 => "Almost done".into(),
+        0..45 => "Less than a minute left".into(),
         45..90 => "About 1 min left".into(),
         s => format!("About {} min left", (s + 30) / 60),
     }
 }
 
-/// Starts a job. `on_done` runs on the UI thread when it ends.
+/// "Took 5 s", "Took 3 min 20 s", "Took 1 h 12 min".
+fn took_text(seconds: u64) -> String {
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, s) => format!("Took {s} s"),
+        (0, m, s) => format!("Took {m} min {s} s"),
+        (h, m, _) => format!("Took {h} h {m} min"),
+    }
+}
+
+/// The line on top of a finished job.
+fn summary_text(cancelled: bool, problems: usize) -> &'static str {
+    match (cancelled, problems) {
+        (true, _) => "Stopped. Steps that already finished were kept.",
+        (_, 0) => "Everything finished.",
+        (_, 1) => "Finished, with one problem.",
+        _ => "Finished, with some problems.",
+    }
+}
+
+/// Starts a job. `name` is what the sidebar calls it ("Backing up"), `owner`
+/// the page it belongs to. `on_done` runs on the UI thread when it ends.
 pub fn start(
     ui: &AppWindow,
     owner: &str,
+    name: &str,
     steps: Vec<Box<dyn Step>>,
     log: JobLog,
     on_done: impl FnOnce(&AppWindow, Outcome) + Send + 'static,
@@ -118,8 +229,10 @@ pub fn start(
     let cancel = Arc::new(AtomicBool::new(false));
     *CANCEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(cancel.clone());
 
+    leave_finished_pages(ui, owner);
     let state = ui.global::<JobState>();
     state.set_owner(owner.into());
+    state.set_title(name.into());
     state.set_running(true);
     state.set_finished(false);
     state.set_cancelled(false);
@@ -208,13 +321,7 @@ pub fn start(
         // Everything in the Problems list: failed steps and the problems
         // finished steps reported (an app that didn't install).
         let problems = snap.warnings.len();
-        let summary = if cancelled {
-            "Stopped. Steps that already finished were kept.".to_string()
-        } else if problems > 0 {
-            format!("Finished with {problems} problem(s). See the list on the right.")
-        } else {
-            "Everything finished.".to_string()
-        };
+        let summary = summary_text(cancelled, problems);
         let elapsed = start.elapsed().as_secs();
         let outcome = Outcome { results, cancelled };
         let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -225,13 +332,61 @@ pub fn start(
             state.set_cancelled(cancelled);
             state.set_cancel_requested(false);
             state.set_overall(if cancelled { state.get_overall() } else { 1.0 });
-            state.set_eta(format!("Took {} min {} s", elapsed / 60, elapsed % 60).into());
+            state.set_close_asked(false);
+            state.set_eta(took_text(elapsed).into());
             state.set_summary(summary.into());
             on_done(&ui, outcome);
+            if CLOSE_AFTER.swap(false, Ordering::Relaxed) {
+                tracing::info!("job stopped; closing");
+                let _ = slint::quit_event_loop();
+            }
         });
     });
 }
 
 fn chrono_like_time() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ngplus_core::job::StepReport;
+
+    #[test]
+    fn time_left_makes_no_wild_guesses() {
+        assert_eq!(left_text(1.0, 0.05), "Working…");
+        assert_eq!(left_text(20.0, 0.4), "Less than a minute left");
+        assert_eq!(left_text(60.0, 0.9), "Almost done");
+        assert_eq!(left_text(60.0, 0.1), "About 9 min left");
+    }
+
+    #[test]
+    fn times_read_naturally() {
+        assert_eq!(took_text(5), "Took 5 s");
+        assert_eq!(took_text(200), "Took 3 min 20 s");
+        assert_eq!(took_text(4320), "Took 1 h 12 min");
+    }
+
+    #[test]
+    fn problems_of_finished_steps_are_counted() {
+        let mut report = StepReport::new("12 files");
+        report.warnings.push("a.txt: in use".into());
+        let outcome = Outcome {
+            results: vec![Some(StepResult::Done(report))],
+            cancelled: false,
+        };
+        assert!(outcome.all_ok(), "the step itself finished");
+        assert_eq!(outcome.problems(), ["a.txt: in use"]);
+
+        let stopped = Outcome {
+            results: vec![Some(StepResult::Failed("drive is gone".into())), None],
+            cancelled: true,
+        };
+        assert!(!stopped.all_ok());
+        assert_eq!(
+            stopped.problems(),
+            ["It was stopped before it finished.", "drive is gone"]
+        );
+    }
 }

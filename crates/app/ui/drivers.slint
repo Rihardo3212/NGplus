@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
-import { Icon, IconPaths } from "icons.slint";
-import { BusyLine, Card, CardTitle, Footer, MutedText, Notice, PageHeader, PrimaryButton, SecondaryButton } from "components.slint";
+import { BusyLine, Card, CardTitle, Divider, Notice, Page, PageHeader, PrimaryButton, SecondaryButton, SmallText } from "components.slint";
+import { JobState } from "state.slint";
 
 export struct HwRow {
     label: string,
@@ -40,81 +40,67 @@ export global DriversState {
     callback cancel-install();
 }
 
-component SuggestionCard inherits Card {
+component Suggestion inherits HorizontalLayout {
     in property <DriverRow> data;
-    outline: root.data.urgent ? Theme.warning-border : Theme.border;
-    HorizontalLayout {
-        padding: 18px;
-        spacing: 16px;
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 4px;
-            Text {
-                text: root.data.component;
-                color: root.data.urgent ? Theme.warning : Theme.accent;
-                font-size: Theme.font-size-tiny;
-                font-weight: 600;
-            }
-
-            Text {
-                text: root.data.title;
-                color: Theme.text;
-                font-family: Theme.font-heading;
-                font-size: 17px;
-                font-weight: 600;
-                wrap: word-wrap;
-            }
-
-            if root.data.device != "": Text {
-                text: root.data.device;
-                color: Theme.text;
-                wrap: word-wrap;
-            }
-
-            Text {
-                text: root.data.detail;
-                color: Theme.text-muted;
-                font-size: Theme.font-size-small;
-                wrap: word-wrap;
-            }
+    padding-top: 16px;
+    padding-bottom: 16px;
+    padding-left: 20px;
+    padding-right: 20px;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        SmallText {
+            text: root.data.device == "" ? root.data.component : root.data.component + " · " + root.data.device;
+            color: root.data.urgent ? Theme.warning : Theme.text-muted;
         }
 
-        VerticalLayout {
-            alignment: center;
+        CardTitle {
+            text: root.data.title;
+        }
+
+        SmallText {
+            text: root.data.detail;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
             spacing: 8px;
-            if root.data.app != "": PrimaryButton {
-                text: @tr("Install");
-                accessible-label: @tr("Install {}", root.data.title);
-                enabled: DriversState.install-stage == 0;
+            SecondaryButton {
+                compact: true;
+                text: @tr("Open");
+                label: @tr("Open {}", root.data.title);
                 clicked => {
-                    DriversState.install(root.data.app);
+                    DriversState.open(root.data.url);
                 }
             }
 
-            SecondaryButton {
-                text: @tr("Open");
-                accessible-label: @tr("Open {}", root.data.title);
+            if root.data.app != "": SecondaryButton {
+                compact: true;
+                text: @tr("Install…");
+                label: @tr("Install {}", root.data.title);
+                enabled: DriversState.install-stage == 0;
                 clicked => {
-                    DriversState.open(root.data.url);
+                    DriversState.install(root.data.app);
                 }
             }
         }
     }
 }
 
-export component DriversScreen inherits VerticalLayout {
-    padding-top: 40px;
-    padding-bottom: 32px;
-    padding-left: 48px;
-    padding-right: 48px;
-    spacing: 24px;
-
+export component DriversScreen inherits Page {
     PageHeader {
-        eyebrow: @tr("DRIVERS");
         title: @tr("Get the right drivers");
         subtitle: @tr("NGplus finds your hardware and opens the right download pages. It can install the maker's driver app, which then installs the drivers.");
-        stages: [];
-        stage: 0;
+        SecondaryButton {
+            text: @tr("Check again");
+            enabled: !DriversState.loading;
+            clicked => {
+                DriversState.refresh();
+            }
+        }
     }
 
     if DriversState.loading: BusyLine {
@@ -142,22 +128,21 @@ export component DriversScreen inherits VerticalLayout {
     }
 
     if DriversState.install-stage == 2: Card {
-        outline: Theme.accent;
+        outline: Theme.accent-text;
         VerticalLayout {
             padding: Theme.card-padding;
-            spacing: 8px;
+            spacing: 6px;
             CardTitle {
                 text: @tr("Install {}?", DriversState.install-title);
             }
 
-            for line in DriversState.install-preview: Text {
+            for line in DriversState.install-preview: SmallText {
                 text: line;
                 color: Theme.text;
-                font-size: Theme.font-size-small;
-                wrap: word-wrap;
             }
 
             HorizontalLayout {
+                padding-top: 8px;
                 alignment: end;
                 spacing: 8px;
                 SecondaryButton {
@@ -169,7 +154,8 @@ export component DriversScreen inherits VerticalLayout {
 
                 PrimaryButton {
                     text: @tr("Install");
-                    accessible-label: @tr("Confirm install");
+                    label: @tr("Confirm install");
+                    enabled: !JobState.locked;
                     clicked => {
                         DriversState.confirm-install();
                     }
@@ -180,35 +166,40 @@ export component DriversScreen inherits VerticalLayout {
 
     HorizontalLayout {
         spacing: Theme.card-gap;
-        alignment: stretch;
 
         VerticalLayout {
-            horizontal-stretch: 3;
-            spacing: 12px;
+            horizontal-stretch: 5;
+            preferred-width: 250px;
             alignment: start;
-            for row in DriversState.suggestions: SuggestionCard {
-                data: row;
+            if DriversState.suggestions.length > 0: Card {
+                VerticalLayout {
+                    for row[i] in DriversState.suggestions: VerticalLayout {
+                        if i > 0: Divider { }
+                        Suggestion {
+                            data: row;
+                        }
+                    }
+                }
             }
         }
 
         VerticalLayout {
-            horizontal-stretch: 2;
-            min-width: 260px;
+            horizontal-stretch: 3;
+            preferred-width: 150px;
+            min-width: 230px;
             alignment: start;
-            Card {
+            if DriversState.hardware.length > 0: Card {
                 VerticalLayout {
                     padding: Theme.card-padding;
-                    spacing: 12px;
+                    padding-top: 16px;
+                    spacing: 10px;
                     CardTitle {
                         text: @tr("This PC");
                     }
 
                     for hw in DriversState.hardware: VerticalLayout {
-                        spacing: 2px;
-                        Text {
+                        SmallText {
                             text: hw.label;
-                            color: Theme.text-muted;
-                            font-size: Theme.font-size-tiny;
                         }
 
                         Text {
@@ -218,21 +209,6 @@ export component DriversScreen inherits VerticalLayout {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    Rectangle {
-        vertical-stretch: 1;
-    }
-
-    Footer {
-        text: @tr("Start with Windows Update; the pages on the left fill in what it misses.");
-        SecondaryButton {
-            text: @tr("Check again");
-            enabled: !DriversState.loading;
-            clicked => {
-                DriversState.refresh();
             }
         }
     }

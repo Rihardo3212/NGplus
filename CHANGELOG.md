@@ -7,6 +7,48 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-22
+
+### Added
+- **A new design, built around the reset.** The sidebar shows your reset as three
+  steps, **Back up → Reset Windows → Restore**, with what is done and what is next
+  ("Before reset" and "After reset" were the old names). **Reset Windows** has its
+  own page, so you no longer have to go through a backup to reach it. Below it,
+  *Keep it fresh* has Debloat & Optimize, Drivers and PC Health.
+- **Home** shows your backup like a save slot, with the one thing to do next.
+- **Light and dark**, following Windows. Pick one yourself in **Settings → Appearance**.
+- The buttons of a page stay at the bottom of the window instead of scrolling away.
+- A running job shows in the sidebar on every page; press it to get back to it.
+- Every button works with the keyboard and shows where the focus is.
+
+### Changed
+- Closing the window during a job asks first. "Stop, then close" ends after the
+  current file or app. Before, closing cut the job off in the middle.
+- Files the backup couldn't copy, and a backup that failed or was stopped, are listed
+  on **Reset Windows**, before you wipe the originals. It used to say "Your
+  progress is saved" even when files were missing.
+- Your ticks on Debloat & Optimize and Restore stay when you visit another page.
+- Only one thing runs at a time: writing the setup USB, a driver app install and an
+  update now also hold back other jobs.
+- Picking a backup on a slow drive no longer freezes the window.
+- The app uses fonts that come with Windows 11 instead of bundling its own.
+
+### Fixed
+- Going back and starting another preview while one was still loading could show, and
+  run, the older one. A preview that failed could leave an earlier one's steps
+  behind its Run button. **Run** now only does what is on the screen.
+- After a job, another page could show that job's result as its own.
+- Installing a driver app left the admin helper running afterwards.
+- Apps with Chinese, Japanese or Korean names were cut in the wrong place in winget's
+  list, so their IDs could be wrong. The same app is no longer listed twice.
+- A failed winget export no longer replaces the app list of the last backup.
+- Epic games whose record starts with a byte order mark are found.
+- Files that can't be read are named in the folder backup instead of left out silently,
+  and a restore says how many files it kept as "(before NGplus)".
+- A failed copy of NGplus to the backup drive is reported.
+- The update check could undo a setting changed while it ran.
+- "Almost done" no longer shows at 5%.
+
 ## [0.20.0] - 2026-12-19
 
 ### Changed
@@ -752,7 +794,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/Rihardo3212/NGplus/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/Rihardo3212/NGplus/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/Rihardo3212/NGplus/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/Rihardo3212/NGplus/compare/v0.18.1...v0.19.0

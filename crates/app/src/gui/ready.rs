@@ -1,5 +1,5 @@
-//! "Ready to reset": shown after a backup. Helps reinstall Windows (ISO,
-//! Reset this PC or USB) without doing it for the user.
+//! "Reset Windows": helps reinstall Windows (ISO, Reset this PC or USB)
+//! without doing it for the user. Needs a backup first.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -13,13 +13,15 @@ use ngplus_core::system::DriveKind;
 use ngplus_core::usb::{self, InstallUsb, PrepareUsbStep, UnprepareUsbStep};
 use slint::{ComponentHandle, SharedString};
 
-use super::open_url;
 use super::util::strings;
+use super::{jobrun, open_url};
 use crate::{AppWindow, ReadyState};
 
 #[derive(Default)]
 struct Ready {
     backup: Option<BackupDir>,
+    /// What the backup made in this session couldn't copy.
+    problems: Vec<String>,
     iso: Option<PathBuf>,
     mounted: Option<MountedIso>,
     usb: Option<InstallUsb>,
@@ -253,11 +255,15 @@ fn show_answer_preview(
 }
 
 fn answer_run(ui: &AppWindow) {
+    if jobrun::is_running(ui) {
+        return;
+    }
     let Some(mut step) = with(|s| s.answer_step.take()) else {
         return;
     };
     let state = ui.global::<ReadyState>();
     state.set_answer_stage(2);
+    jobrun::begin_busy(ui, "Preparing Windows setup");
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let log = JobLog::none();
@@ -274,6 +280,7 @@ fn answer_run(ui: &AppWindow) {
             tracing::warn!(%e, "ISO answer file");
         }
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            jobrun::end_busy(&ui);
             let state = ui.global::<ReadyState>();
             state.set_answer_stage(0);
             state.set_answer_preview(strings(Vec::<String>::new()));
@@ -337,7 +344,7 @@ fn usb_preview(ui: &AppWindow, remove: bool) {
     state.set_usb_removing(remove);
     state.set_usb_error(false);
     state.set_usb_message(SharedString::new());
-    let mut step: Box<dyn Step + Send> = if remove {
+    let step: Box<dyn Step + Send> = if remove {
         Box::new(UnprepareUsbStep::new(stick.root()))
     } else {
         let account = match usb::check_account_name(&state.get_usb_account()) {
@@ -358,25 +365,44 @@ fn usb_preview(ui: &AppWindow, remove: bool) {
             }
         }
     };
-    match step.preview() {
-        Ok(preview) => {
-            state.set_usb_preview(strings(preview_lines(&preview)));
-            state.set_usb_stage(1);
-            with(|s| s.usb_step = Some(step));
-        }
-        Err(e) => {
-            state.set_usb_error(true);
-            state.set_usb_message(e.to_string().into());
-        }
-    }
+    // Reads the stick, which can be slow to wake up.
+    state.set_usb_stage(3);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let mut step = step;
+        let result = step.preview();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let state = ui.global::<ReadyState>();
+            // Left with "Reset Windows" opened for another backup meanwhile.
+            if state.get_usb_stage() != 3 {
+                return;
+            }
+            match result {
+                Ok(preview) => {
+                    state.set_usb_preview(strings(preview_lines(&preview)));
+                    state.set_usb_stage(1);
+                    with(|s| s.usb_step = Some(step));
+                }
+                Err(e) => {
+                    state.set_usb_stage(0);
+                    state.set_usb_error(true);
+                    state.set_usb_message(e.to_string().into());
+                }
+            }
+        });
+    });
 }
 
 fn usb_run(ui: &AppWindow) {
+    if jobrun::is_running(ui) {
+        return;
+    }
     let Some(mut step) = with(|s| s.usb_step.take()) else {
         return;
     };
     let state = ui.global::<ReadyState>();
     state.set_usb_stage(2);
+    jobrun::begin_busy(ui, "Writing to the USB");
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let log = JobLog::none();
@@ -393,6 +419,7 @@ fn usb_run(ui: &AppWindow) {
         let drives = ngplus_core::system::list_drives().unwrap_or_default();
         let found = usb::find_install_usbs(&drives).into_iter().next();
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            jobrun::end_busy(&ui);
             let state = ui.global::<ReadyState>();
             state.set_usb_stage(0);
             state.set_usb_preview(strings(Vec::<String>::new()));
@@ -416,9 +443,37 @@ fn usb_run(ui: &AppWindow) {
     });
 }
 
-/// Fills the screen for a finished backup and looks for ISOs and the
-/// Windows disk in the background.
-pub fn enter(ui: &AppWindow, backup: BackupDir) {
+/// Remembers what the last backup couldn't copy, to show it before the
+/// reset wipes the originals.
+pub fn set_problems(problems: Vec<String>) {
+    with(|s| s.problems = problems);
+}
+
+/// Opens the page for `backup`; without one it asks to back up first.
+pub fn on_enter(ui: &AppWindow, backup: Option<BackupDir>) {
+    let state = ui.global::<ReadyState>();
+    state.set_has_backup(backup.is_some());
+    let Some(backup) = backup else {
+        with(|s| s.backup = None);
+        return;
+    };
+    fill_summary(ui, &backup);
+    if with(|s| s.backup.as_ref() != Some(&backup)) {
+        start_over(ui, backup);
+        return;
+    }
+    // The same backup as before: keep the ISO, the name and any preview,
+    // and look again only for what may have changed.
+    set_answer_present(ui);
+    if state.get_usb_stage() == 0 {
+        find_usb(ui);
+    }
+    if with(|s| s.iso.is_none()) {
+        find_isos(ui, backup);
+    }
+}
+
+fn fill_summary(ui: &AppWindow, backup: &BackupDir) {
     let state = ui.global::<ReadyState>();
     let manifest = backup.read_manifest().ok();
     let contents = manifest
@@ -445,6 +500,27 @@ pub fn enter(ui: &AppWindow, backup: BackupDir) {
             .to_string()
             .into(),
     );
+    let problems = with(|s| s.problems.clone());
+    const SHOWN: usize = 5;
+    let mut text = problems
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if problems.len() > SHOWN {
+        text.push_str(&format!(
+            "\nand {} more, in the log in the backup folder",
+            problems.len() - SHOWN
+        ));
+    }
+    state.set_problems(text.into());
+}
+
+/// Clears what the page showed for another backup and looks for ISOs, a
+/// setup USB and the Windows disk in the background.
+fn start_over(ui: &AppWindow, backup: BackupDir) {
+    let state = ui.global::<ReadyState>();
     state.set_iso_error(SharedString::new());
     state.set_iso_busy(false);
     state.set_disk("Finding the Windows drive…".into());
@@ -454,7 +530,6 @@ pub fn enter(ui: &AppWindow, backup: BackupDir) {
         s.mounted = None;
     });
     set_iso(ui, None);
-    state.set_searching(true);
     state.set_usb_stage(0);
     with(|s| s.usb_step = None);
     state.set_answer_stage(0);
@@ -497,6 +572,16 @@ pub fn enter(ui: &AppWindow, backup: BackupDir) {
         });
     });
 
+    find_isos(ui, backup);
+}
+
+/// Looks for Windows ISOs on this PC's own drives in the background.
+fn find_isos(ui: &AppWindow, backup: BackupDir) {
+    let state = ui.global::<ReadyState>();
+    if state.get_searching() {
+        return;
+    }
+    state.set_searching(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         // Only local and USB drives; network drives can be slow.

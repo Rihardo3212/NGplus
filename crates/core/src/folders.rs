@@ -40,6 +40,20 @@ impl FolderScan {
     pub fn bytes(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
+
+    /// "Documents: 2 files or folders couldn't be read", when there are any.
+    fn unreadable_text(&self, name: &str) -> Option<String> {
+        (self.unreadable > 0).then(|| {
+            format!(
+                "{name}: {} couldn't be read",
+                if self.unreadable == 1 {
+                    "1 file or folder".to_string()
+                } else {
+                    format!("{} files or folders", self.unreadable)
+                }
+            )
+        })
+    }
 }
 
 /// `folders\folders.toml` in a backup.
@@ -472,6 +486,13 @@ impl Step for FoldersBackup {
                             "left out; they're already safe in the cloud",
                         ));
                     }
+                    if let Some(text) = s.unreadable_text(&spec.name) {
+                        items.push(PreviewItem::new(
+                            ItemKind::Warning,
+                            text,
+                            "not in the backup; Windows doesn't let NGplus open them",
+                        ));
+                    }
                 }
             }
         }
@@ -543,6 +564,13 @@ impl Step for FoldersBackup {
             unchanged
         ));
         report.warnings = error_summary(&errors);
+        // Said out loud: these are gone after the reset.
+        report
+            .warnings
+            .extend(specs.iter().zip(&scans).filter_map(|(spec, scan)| {
+                let text = scan.as_ref()?.unreadable_text(&spec.name)?;
+                Some(format!("{text}, so it isn't in the backup"))
+            }));
         Ok(report)
     }
 }
@@ -590,6 +618,8 @@ struct RestorePlan {
     new: Vec<(PathBuf, PathBuf, FileEntry)>,
     differ: Vec<(PathBuf, PathBuf, FileEntry)>,
     same: usize,
+    /// "Documents: 1 file or folder couldn't be read" (a bad backup drive).
+    unreadable: Option<String>,
 }
 
 /// After reset: copies folders back to where they came from.
@@ -637,7 +667,9 @@ impl FoldersRestore {
         let source = self.source.join(&folder.dir);
         let target = folder.target();
         let mut plan = RestorePlan::default();
-        for f in scan(&source, &GlobSet::empty()).files {
+        let found = scan(&source, &GlobSet::empty());
+        plan.unreadable = found.unreadable_text(&folder.name);
+        for f in found.files {
             let to = target.join(&f.rel);
             let from = source.join(&f.rel);
             if !to.exists() {
@@ -690,6 +722,13 @@ impl Step for FoldersRestore {
                 detail.push_str(&format!(" · {} already there", plan.same));
             }
             items.push(PreviewItem::new(ItemKind::Add, &folder.name, detail));
+            if let Some(text) = &plan.unreadable {
+                items.push(PreviewItem::new(
+                    ItemKind::Warning,
+                    text,
+                    "these can't be restored from this backup",
+                ));
+            }
             if !plan.differ.is_empty() {
                 items.push(match self.conflict {
                     Conflict::Skip => PreviewItem::new(
@@ -723,9 +762,11 @@ impl Step for FoldersRestore {
         let mut jobs = Vec::new();
         let mut same = 0;
         let mut skipped = 0;
+        let mut unreadable = Vec::new();
         for folder in &self.folders {
             let plan = self.plan(folder);
             same += plan.same;
+            unreadable.extend(plan.unreadable);
             jobs.extend(
                 plan.new
                     .into_iter()
@@ -748,20 +789,22 @@ impl Step for FoldersRestore {
         if self.span.1 >= 1.0 {
             ctx.progress(1.0, "Done");
         }
-        let mut report = StepReport::new(format!(
+        let mut summary = format!(
             "{} restored · {} already there · {} left as they were",
             plural(copied, "file"),
             same,
             skipped
-        ));
+        );
+        // What the user asked for with "keep both", so not a problem.
         if kept_aside > 0 {
-            report.warnings.push(format!(
-                "{} on this PC {} kept with \"(before NGplus)\" in the name",
-                plural(kept_aside, "file"),
-                if kept_aside == 1 { "was" } else { "were" }
+            summary.push_str(&format!(
+                " · {} on this PC kept with \"(before NGplus)\" in the name",
+                plural(kept_aside, "file")
             ));
         }
-        report.warnings.extend(error_summary(&errors));
+        let mut report = StepReport::new(summary);
+        report.warnings = error_summary(&errors);
+        report.warnings.extend(unreadable);
         Ok(report)
     }
 }
@@ -935,6 +978,48 @@ mod tests {
         assert_eq!(fs::read_to_string(&copy).unwrap(), "version two");
         set_readonly(&file, false);
         set_readonly(&copy, false);
+    }
+
+    #[test]
+    fn keeping_both_is_not_a_problem() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("mine");
+        write(&target.join("a.txt"), "changed here");
+        let backup = BackupDir::new(dir.path().join("backup"));
+        write(&backup.folders_dir().join("Stuff/a.txt"), "backup");
+        let folder = SavedFolder {
+            name: "Stuff".into(),
+            path: target.display().to_string(),
+            dir: "Stuff".into(),
+            files: 1,
+            bytes: 6,
+        };
+        let mut step = FoldersRestore::new(backup, vec![folder], Conflict::KeepBoth);
+        let report = ctx_run(&mut step);
+        // A warning here would show under Problems and stop later steps.
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert!(
+            report.summary.contains("1 file on this PC kept"),
+            "{}",
+            report.summary
+        );
+        assert!(target.join("a (before NGplus).txt").is_file());
+    }
+
+    #[test]
+    fn unreadable_files_are_reported() {
+        let mut scan = FolderScan::default();
+        assert_eq!(scan.unreadable_text("Documents"), None);
+        scan.unreadable = 1;
+        assert_eq!(
+            scan.unreadable_text("Documents").unwrap(),
+            "Documents: 1 file or folder couldn't be read"
+        );
+        scan.unreadable = 3;
+        assert_eq!(
+            scan.unreadable_text("Documents").unwrap(),
+            "Documents: 3 files or folders couldn't be read"
+        );
     }
 
     #[test]

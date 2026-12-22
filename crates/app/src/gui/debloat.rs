@@ -5,7 +5,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use ngplus_core::backup_dir::plural;
 use ngplus_core::debloat::WinAppx;
@@ -20,7 +19,8 @@ use slint::{ComponentHandle, SharedString};
 
 use super::after::{preset_at, preset_index};
 use super::jobrun;
-use super::util::{model, section};
+use super::pending::{self, Pending};
+use super::util::model;
 use crate::{AppWindow, DebloatState, OptGroup, OptRow};
 
 #[derive(Default)]
@@ -29,8 +29,11 @@ struct Debloat {
     apps: Vec<AppStatus>,
     /// Lowercase tweak IDs and package names that are ticked.
     ticked: BTreeSet<String>,
-    cfg: OptimizeConfig,
-    steps: Arc<Mutex<Vec<Box<dyn Step>>>>,
+    /// The user ticked rows themselves: a new scan must not undo that.
+    own_ticks: bool,
+    /// The profile's choices; `None` until the page is first opened.
+    cfg: Option<OptimizeConfig>,
+    steps: Pending,
     scanning: bool,
     /// `Talon.exe`, once found and checked.
     talon: Option<PathBuf>,
@@ -51,7 +54,10 @@ pub fn init(ui: &AppWindow) {
     state.on_set_preset(move |i| {
         if let Some(ui) = weak.upgrade() {
             ui.global::<DebloatState>().set_preset_index(i);
-            with(|s| tick_preset(s, preset_at(i)));
+            with(|s| {
+                s.own_ticks = false;
+                tick_preset(s, preset_at(i));
+            });
             render(&ui);
         }
     });
@@ -63,6 +69,7 @@ pub fn init(ui: &AppWindow) {
                 return;
             };
             with(|s| {
+                s.own_ticks = true;
                 if !s.ticked.remove(&id) {
                     s.ticked.insert(id);
                 }
@@ -150,6 +157,13 @@ pub fn init(ui: &AppWindow) {
     state.on_finished(move || {
         if let Some(ui) = weak.upgrade() {
             ui.global::<DebloatState>().set_stage(0);
+            // What was ticked by hand is done now. Tick nothing rather than
+            // the preset, which has things the user chose not to change.
+            with(|s| {
+                if s.own_ticks {
+                    s.ticked.clear();
+                }
+            });
             scan(&ui);
         }
     });
@@ -161,14 +175,20 @@ pub fn on_enter(ui: &AppWindow) {
     }
     let settings = Settings::load();
     let cfg = settings.load_profile().optimize;
-    let preset = optimize::profile_preset(&cfg);
     let state = ui.global::<DebloatState>();
-    state.set_preset_index(preset_index(preset));
+    // Coming back to the page keeps what was picked, unless another profile
+    // was chosen meanwhile.
+    if with(|s| s.cfg.as_ref() != Some(&cfg)) {
+        state.set_preset_index(preset_index(optimize::profile_preset(&cfg)));
+        with(|s| {
+            s.own_ticks = false;
+            s.cfg = Some(cfg);
+        });
+    }
     let o = settings.talon.options;
     state.set_talon_look(o.look);
     state.set_talon_keep_xbox(o.keep_xbox);
     state.set_talon_remove_edge(o.remove_edge);
-    with(|s| s.cfg = cfg);
     scan(ui);
     let weak = ui.as_weak();
     std::thread::spawn(move || check_talon(weak, None, false));
@@ -250,7 +270,9 @@ fn scan(ui: &AppWindow) {
                         Vec::new()
                     }
                 };
-                tick_preset(s, preset);
+                if !s.own_ticks {
+                    tick_preset(s, preset);
+                }
             });
             render(&ui);
         });
@@ -258,7 +280,8 @@ fn scan(ui: &AppWindow) {
 }
 
 fn tick_preset(s: &mut Debloat, preset: Preset) {
-    let choice = OptimizeChoice::from_preset(preset, &s.cfg);
+    let cfg = s.cfg.clone().unwrap_or_default();
+    let choice = OptimizeChoice::from_preset(preset, &cfg);
     s.ticked = choice
         .tweaks
         .iter()
@@ -333,7 +356,11 @@ fn group(title: &str, rows: Vec<OptRow>, note: String) -> OptGroup {
     let possible = rows.iter().filter(|r| r.enabled).count();
     OptGroup {
         title: title.into(),
-        count: format!("{ticked} of {possible}").into(),
+        count: if possible == 0 {
+            "Nothing to do".into()
+        } else {
+            format!("{ticked} of {possible} ticked").into()
+        },
         note: note.into(),
         rows: model(rows),
     }
@@ -409,28 +436,24 @@ fn prepare(
     undoing: bool,
     build: impl FnOnce() -> ngplus_core::Result<Vec<Box<dyn Step>>> + Send + 'static,
 ) {
-    let slot = with(|s| s.steps.clone());
+    let pending = with(|s| s.steps.clone());
+    let ticket = pending.begin();
     let state = ui.global::<DebloatState>();
     state.set_undoing(undoing);
     state.set_stage(1);
     state.set_preparing(true);
+    state.set_can_run(false);
     state.set_preview(model(Vec::new()));
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let mut sections = Vec::new();
-        match build() {
-            Ok(mut steps) => {
-                for step in steps.iter_mut() {
-                    let result = step.preview().map_err(|e| e.to_string());
-                    sections.push((step.title(), result));
-                }
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = steps;
-            }
-            Err(e) => sections.push(("Debloat & Optimize".to_string(), Err(e.to_string()))),
-        }
+        let shown = pending::build(&pending, ticket, "Debloat & Optimize", build);
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            if !pending.is_newest(ticket) {
+                return;
+            }
             let state = ui.global::<DebloatState>();
-            state.set_preview(model(sections.iter().map(|(t, r)| section(t, r)).collect()));
+            state.set_preview(shown.sections());
+            state.set_can_run(shown.can_run);
             state.set_preparing(false);
         });
     });
@@ -440,7 +463,7 @@ fn run(ui: &AppWindow) {
     if jobrun::is_running(ui) {
         return;
     }
-    let steps = with(|s| std::mem::take(&mut *s.steps.lock().unwrap_or_else(|e| e.into_inner())));
+    let steps = with(|s| s.steps.take());
     if steps.is_empty() {
         return;
     }
@@ -448,8 +471,16 @@ fn run(ui: &AppWindow) {
     if let Ok(dir) = ngplus_core::paths::log_dir() {
         let _ = log.add_file(&dir.join("optimize.log"));
     }
-    ui.global::<DebloatState>().set_stage(2);
-    jobrun::start(ui, "debloat", steps, log, |_ui, outcome| {
+    let state = ui.global::<DebloatState>();
+    state.set_stage(2);
+    let name = if state.get_undoing() {
+        "Putting things back"
+    } else if state.get_talon_job() {
+        "Running Talon"
+    } else {
+        "Optimizing"
+    };
+    jobrun::start(ui, "debloat", name, steps, log, |_ui, outcome| {
         tracing::info!(
             ok = outcome.all_ok(),
             cancelled = outcome.cancelled,

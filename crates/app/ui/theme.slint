@@ -1,47 +1,72 @@
-// Design tokens from design/README.md (the Mono palette: graphite and white). Every color, size and font in the UI
-// comes from here so the look can be tuned in one place.
+// Design tokens (design/README.md, "Save slot" look). Every color, size and
+// font in the UI comes from here so the look can be tuned in one place.
+
+import { Palette } from "std-widgets.slint";
 
 export global Theme {
-    // Colors
-    out property <color> background: #0F0F11;
-    out property <color> sidebar: #131316;
-    out property <color> surface: #18181B;
-    out property <color> surface-raised: #222226;
-    out property <color> surface-hover: #1D1D21;
-    out property <color> border: #26262B;
-    out property <color> border-control: #34343A;
-    out property <color> text: #E4E4E7;
-    out property <color> text-strong: #FFFFFF;
-    out property <color> text-muted: #A1A1AA;
-    out property <color> text-nav: #B4B4BC;
-    out property <color> accent: #F4F4F5;
-    out property <color> accent-hover: #FFFFFF;
-    out property <color> accent-soft: #FFFFFF;
-    out property <color> on-accent: #0F0F11;
-    out property <color> on-accent-muted: #3F3F46;
-    out property <color> accent-tint: #1F1F23;
-    out property <color> accent-border: #52525B;
-    out property <color> warning: #F5B94A;
-    out property <color> warning-tint: #1F1B12;
-    out property <color> warning-border: #3A3220;
-    out property <color> danger: #FCA5A5;
-    out property <color> danger-border: #4A2A2A;
+    // 0 = follow Windows, 1 = light, 2 = dark (Settings → Appearance).
+    in-out property <int> appearance;
+    out property <bool> dark: root.appearance == 2 || (root.appearance == 0 && root.windows-dark);
+    // What Windows uses. Once a scheme was forced, `unknown` hands the
+    // choice back to Windows, and only the palette's colors tell which.
+    property <bool> windows-dark: Palette.color-scheme == ColorScheme.dark || (Palette.color-scheme == ColorScheme.unknown && Palette.alternate-background == #2C2C2C);
 
-    // Fonts: Inter and Space Grotesk are bundled (ui/fonts, SIL Open Font License).
-    out property <string> font-body: "Inter";
-    out property <string> font-heading: "Space Grotesk";
+    // The scroll bars and the drive list are Slint's own widgets.
+    public function apply() {
+        Palette.color-scheme = root.appearance == 1 ? ColorScheme.light : root.appearance == 2 ? ColorScheme.dark : ColorScheme.unknown;
+    }
+
+    // Surfaces: a console-grey shell with lighter panels on it.
+    out property <color> background: root.dark ? #181B1A : #E8EAE9;
+    out property <color> sidebar: root.dark ? #131615 : #DBDFDD;
+    out property <color> surface: root.dark ? #212524 : #F9FAF9;
+    out property <color> surface-raised: root.dark ? #2D3331 : #E9ECEB;
+    out property <color> surface-hover: root.dark ? #282D2B : #F0F2F1;
+    out property <color> border: root.dark ? #323937 : #D0D6D3;
+    out property <color> border-control: root.dark ? #6E7B77 : #7A8782;
+
+    // Text
+    out property <color> text: root.dark ? #E4E9E7 : #171C1A;
+    out property <color> text-muted: root.dark ? #A3AEAA : #53605B;
+
+    // Cobalt: what you can press, and where you are.
+    out property <color> accent: root.dark ? #4A66F0 : #2D4FE0;
+    out property <color> accent-hover: root.dark ? #3F5AE0 : #2240C2;
+    out property <color> accent-pressed: root.dark ? #354DC8 : #1B35A6;
+    out property <color> on-accent: #FFFFFF;
+    // The same cobalt as text or a thin line, readable on the panels.
+    out property <color> accent-text: root.dark ? #9DAFFF : #2947CC;
+    out property <color> accent-tint: root.dark ? #242B45 : #E2E8FC;
+    out property <color> accent-border: root.dark ? #47568F : #A3B3F0;
+
+    // What happened: saved, look out, went wrong.
+    out property <color> success: root.dark ? #63CF9B : #1A7A4F;
+    out property <color> success-tint: root.dark ? #1B2E26 : #DFF1E8;
+    out property <color> success-border: root.dark ? #2F5745 : #9CCFB6;
+    out property <color> warning: root.dark ? #E9BB62 : #835400;
+    out property <color> warning-tint: root.dark ? #312A1B : #FAF0D9;
+    out property <color> warning-border: root.dark ? #5D4F2C : #DDBF80;
+    out property <color> danger: root.dark ? #FF968B : #B02F25;
+    out property <color> danger-tint: root.dark ? #362220 : #FAE6E3;
+    out property <color> danger-border: root.dark ? #6B3C37 : #E2A9A2;
+    // Behind a question that must be answered first.
+    out property <color> scrim: root.dark ? #000000A6 : #171C1A73;
+
+    // Fonts that come with Windows 11: Bahnschrift (the DIN lettering of
+    // hardware labels) for titles and numbers, Segoe UI Variable for the
+    // rest, Cascadia Mono for the log.
+    out property <string> font-body: "Segoe UI Variable Text";
+    out property <string> font-heading: "Bahnschrift";
+    out property <string> font-mono: "Cascadia Mono";
     out property <length> font-size-body: 14px;
     out property <length> font-size-small: 13px;
     out property <length> font-size-tiny: 12px;
 
     // Shape and spacing
-    out property <length> radius-control: 8px;
-    out property <length> radius-button: 10px;
-    out property <length> radius-card: 14px;
-    out property <length> radius-card-large: 16px;
-    out property <length> control-height: 44px;
-    out property <length> sidebar-width: 220px;
-    out property <length> section-gap: 28px;
+    out property <length> radius-control: 7px;
+    out property <length> radius-card: 12px;
+    out property <length> control-height: 40px;
+    out property <length> sidebar-width: 232px;
     out property <length> card-gap: 16px;
     out property <length> card-padding: 20px;
 
@@ -49,4 +74,7 @@ export global Theme {
     // side by side stack them when it's small (down to 1024 px); reading
     // their own width for that would be a binding loop.
     in-out property <length> window-width: 1240px;
+    // Lines get hard to follow on a wide screen, so pages stop at 1120 px
+    // and sit in the middle.
+    out property <length> page-padding: max(36px, (root.window-width - root.sidebar-width - 1120px) / 2);
 }
