@@ -7,6 +7,15 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-22
+
+### Fixed
+- **Saves from an earlier Windows user name are restored again.** A backup that was
+  updated under a new user name still has the older saves of games you haven't
+  played since. Those went to the old user's folder and failed with "Access is
+  denied". Now the saves of every earlier name go to your current user folder,
+  and the preview lists each one.
+
 ## [0.21.0] - 2026-12-22
 
 ### Added
@@ -794,7 +803,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/Rihardo3212/NGplus/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/Rihardo3212/NGplus/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/Rihardo3212/NGplus/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/Rihardo3212/NGplus/compare/v0.19.0...v0.19.1
