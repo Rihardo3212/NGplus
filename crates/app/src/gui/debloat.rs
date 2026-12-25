@@ -1,6 +1,5 @@
 //! "Debloat & Optimize": pick a preset (or tick things one by one), preview,
-//! apply; or undo everything. Talon, an outside debloater, can be run from
-//! here too.
+//! apply; or undo everything. Or use Talon, an outside debloater, instead.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -12,7 +11,7 @@ use ngplus_core::host::Host;
 use ngplus_core::job::{JobLog, Step};
 use ngplus_core::optimize::{self, AppStatus, OptimizeChoice, Status, TweakStatus};
 use ngplus_core::profile::OptimizeConfig;
-use ngplus_core::settings::Settings;
+use ngplus_core::settings::{Settings, TalonSettings};
 use ngplus_core::talon::{self, TalonOptions, TalonStep};
 use ngplus_core::tweaks::{Preset, current_build};
 use slint::{ComponentHandle, SharedString};
@@ -47,8 +46,39 @@ fn with<R>(f: impl FnOnce(&mut Debloat) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
 }
 
+/// The groups of settings after "Remove apps": category, title, note.
+const GROUPS: [(&str, &str, &str); 3] = [
+    (
+        "privacy",
+        "Privacy & ads",
+        "On Home and Pro the lowest diagnostic data level is Required; Windows doesn't allow less.",
+    ),
+    (
+        "ai",
+        "AI features",
+        "The Copilot app is in the list of apps.",
+    ),
+    (
+        "performance",
+        "Performance",
+        "The power plan is left alone on laptops, to save battery.",
+    ),
+];
+
 pub fn init(ui: &AppWindow) {
     let state = ui.global::<DebloatState>();
+
+    let weak = ui.as_weak();
+    state.on_set_tool(move |i| {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<DebloatState>().set_tool(i);
+            let mut settings = Settings::load();
+            settings.talon.preferred = i == 1;
+            if let Err(e) = settings.save() {
+                tracing::warn!(%e, "could not save the choice of tool");
+            }
+        }
+    });
 
     let weak = ui.as_weak();
     state.on_set_preset(move |i| {
@@ -121,13 +151,19 @@ pub fn init(ui: &AppWindow) {
             match i {
                 0 => state.set_talon_look(!state.get_talon_look()),
                 1 => state.set_talon_keep_xbox(!state.get_talon_keep_xbox()),
-                _ => state.set_talon_remove_edge(!state.get_talon_remove_edge()),
+                2 => state.set_talon_remove_edge(!state.get_talon_remove_edge()),
+                _ => state.set_talon_new_steps_on(!state.get_talon_new_steps_on()),
             }
             let options = talon_options(&ui);
             let mut settings = Settings::load();
             settings.talon.options = options;
             if let Err(e) = settings.save() {
                 tracing::warn!(%e, "could not save Talon options");
+            }
+            if i == 0 {
+                // Another preset of Talon's: it can have other new steps.
+                let weak = ui.as_weak();
+                std::thread::spawn(move || check_talon(weak, None, false));
             }
         }
     });
@@ -189,6 +225,8 @@ pub fn on_enter(ui: &AppWindow) {
     state.set_talon_look(o.look);
     state.set_talon_keep_xbox(o.keep_xbox);
     state.set_talon_remove_edge(o.remove_edge);
+    state.set_talon_new_steps_on(o.new_steps);
+    state.set_tool(settings.talon.preferred.into());
     scan(ui);
     let weak = ui.as_weak();
     std::thread::spawn(move || check_talon(weak, None, false));
@@ -200,11 +238,14 @@ fn talon_options(ui: &AppWindow) -> TalonOptions {
         look: state.get_talon_look(),
         keep_xbox: state.get_talon_keep_xbox(),
         remove_edge: state.get_talon_remove_edge(),
+        // Nothing to run without new steps, and no box to untick it.
+        new_steps: state.get_talon_new_steps_on() && !state.get_talon_new_steps().is_empty(),
     }
 }
 
 /// Finds Talon (or checks the file the user picked) on a worker thread and
-/// shows the result. A picked file that checks out is remembered.
+/// shows the result, then whether there is a newer Talon. A picked file that
+/// checks out is remembered.
 fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, remember: bool) {
     let _ = weak.upgrade_in_event_loop(|ui| ui.global::<DebloatState>().set_talon_checking(true));
     let exe = picked.or_else(|| Settings::load().talon.locate(None));
@@ -222,9 +263,15 @@ fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, remember: 
             tracing::warn!(%e, "could not save where Talon is");
         }
     }
+    let version = result.as_ref().ok().map(|t| t.version.clone());
+    let new_steps = result
+        .as_ref()
+        .map(|t| talon::new_steps(t, &Settings::load().talon.options).join(", "))
+        .unwrap_or_default();
     let _ = weak.upgrade_in_event_loop(move |ui| {
         let state = ui.global::<DebloatState>();
         state.set_talon_checking(false);
+        state.set_talon_new_steps(new_steps.into());
         match result {
             Ok(t) => {
                 state.set_talon_found(true);
@@ -237,6 +284,16 @@ fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, remember: 
                 with(|s| s.talon = None);
             }
         }
+    });
+    // Asks GitHub, so after everything else.
+    let update = match (version, TalonSettings::newest()) {
+        (Some(have), Some(latest)) if talon::is_newer(&latest, &have) => {
+            format!("Talon {latest} is out. To use it, get it from Talon's page and unzip it.")
+        }
+        _ => String::new(),
+    };
+    let _ = weak.upgrade_in_event_loop(move |ui| {
+        ui.global::<DebloatState>().set_talon_update(update.into());
     });
 }
 
@@ -305,13 +362,9 @@ fn group_tweaks<'a>(s: &'a Debloat, category: &str) -> Vec<&'a TweakStatus> {
 fn row_id(group: usize, row: usize) -> Option<String> {
     with(|s| match group {
         0 => shown_apps(s).get(row).map(|a| a.app.id.to_lowercase()),
-        1 => group_tweaks(s, "privacy")
+        g => group_tweaks(s, GROUPS.get(g - 1)?.0)
             .get(row)
             .map(|t| t.tweak.id.to_lowercase()),
-        2 => group_tweaks(s, "performance")
-            .get(row)
-            .map(|t| t.tweak.id.to_lowercase()),
-        _ => None,
     })
 }
 
@@ -399,31 +452,16 @@ fn render(ui: &AppWindow) {
                 plural(missing, "app")
             );
         }
-        let privacy = group_tweaks(s, "privacy")
-            .into_iter()
-            .map(|t| tweak_row(s, t))
-            .collect();
-        let perf = group_tweaks(s, "performance")
-            .into_iter()
-            .map(|t| tweak_row(s, t))
-            .collect();
+        let mut groups = vec![group("Remove apps", apps, note)];
+        for (category, title, note) in GROUPS {
+            let rows = group_tweaks(s, category)
+                .into_iter()
+                .map(|t| tweak_row(s, t))
+                .collect();
+            groups.push(group(title, rows, note.into()));
+        }
         let choice = chosen(s);
-        (
-            vec![
-                group("Remove apps", apps, note),
-                group(
-                    "Privacy & ads",
-                    privacy,
-                    "On Home and Pro the lowest diagnostic data level is Required; Windows doesn't allow less.".into(),
-                ),
-                group(
-                    "Performance",
-                    perf,
-                    "The power plan is left alone on laptops, to save battery.".into(),
-                ),
-            ],
-            choice.tweaks.len() + choice.apps.len(),
-        )
+        (groups, choice.tweaks.len() + choice.apps.len())
     });
     let state = ui.global::<DebloatState>();
     state.set_groups(model(groups));

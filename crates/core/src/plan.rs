@@ -226,8 +226,8 @@ pub struct RestoreOptions {
     pub conflict: crate::folders::Conflict,
     /// Debloat & Optimize choices; `None` uses the profile's preset.
     pub optimize: Option<crate::optimize::OptimizeChoice>,
-    /// Also run Talon (with Debloat & optimize): its `Talon.exe` and the
-    /// user's choices.
+    /// Use Talon for Debloat & optimize instead of NGplus's own preset: its
+    /// `Talon.exe` and the user's choices.
     pub talon: Option<(PathBuf, crate::talon::TalonOptions)>,
 }
 
@@ -314,7 +314,7 @@ pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
         steps.push(Box::new(crate::drivers::DriverApps::new()));
         steps.push(Box::new(crate::drivers::DriverSuggestions::new()));
     }
-    if opts.parts.contains(&Part::Debloat) {
+    if opts.parts.contains(&Part::Debloat) && opts.talon.is_none() {
         let mut choice = match &opts.optimize {
             Some(c) => c.clone(),
             None => crate::optimize::OptimizeChoice::from_profile(&opts.profile.optimize),
@@ -440,7 +440,10 @@ mod tests {
             Profile::built_in_default(),
             vec![Part::Apps, Part::Debloat],
         );
-        opts.optimize = Some(crate::optimize::OptimizeChoice::default());
+        // Talon takes the place of NGplus's own preset.
+        opts.optimize = Some(crate::optimize::OptimizeChoice::from_profile(
+            &opts.profile.optimize,
+        ));
         opts.talon = talon.clone();
         let steps = restore_steps(&opts).unwrap();
         let titles: Vec<String> = steps.iter().map(|s| s.title()).collect();

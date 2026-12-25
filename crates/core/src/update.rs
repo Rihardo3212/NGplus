@@ -130,6 +130,25 @@ pub fn fetch_releases() -> Result<Vec<Release>> {
     serde_json::from_str(&text).map_err(|e| Error::parse("GitHub releases", e))
 }
 
+/// The tag of the newest release of another GitHub project.
+pub(crate) fn latest_tag(repo: &str) -> Result<String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let mut response = agent(Duration::from_secs(15))
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(net_error)?;
+    let text = response
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024)
+        .read_to_string()
+        .map_err(net_error)?;
+    let release: Release =
+        serde_json::from_str(&text).map_err(|e| Error::parse("GitHub release", e))?;
+    Ok(release.tag_name)
+}
+
 /// Looks for a newer version. With `force` the once-a-day limit and the
 /// "check automatically" setting are ignored (the "Check now" button).
 /// Saves the time of the check.

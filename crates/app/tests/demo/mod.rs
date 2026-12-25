@@ -8,7 +8,7 @@ use super::*;
 /// Every page in every state worth looking at: (screen, stage, file name).
 /// For Reset Windows the "stage" is the way: 0 ISO, 1 Reset this PC, 2 USB;
 /// then the ISO with the answer file: 3 its preview, 4 in place.
-pub const SCREENS: [(Screen, i32, &str); 21] = [
+pub const SCREENS: [(Screen, i32, &str); 22] = [
     (Screen::Home, 0, "home"),
     (Screen::BeforeReset, 0, "back-up"),
     (Screen::BeforeReset, 1, "back-up-preview"),
@@ -23,6 +23,8 @@ pub const SCREENS: [(Screen, i32, &str); 21] = [
     (Screen::AfterReset, 2, "restore-preview"),
     (Screen::AfterReset, 3, "restore-done"),
     (Screen::Debloat, 0, "debloat-optimize"),
+    // Not a stage: the first page with Talon chosen.
+    (Screen::Debloat, TALON, "debloat-talon"),
     (Screen::Debloat, 1, "debloat-preview"),
     (Screen::Debloat, 2, "debloat-running"),
     (Screen::Drivers, 0, "drivers"),
@@ -31,6 +33,9 @@ pub const SCREENS: [(Screen, i32, &str); 21] = [
     (Screen::Health, 2, "pc-health-done"),
     (Screen::Settings, 0, "settings"),
 ];
+
+/// Debloat & Optimize with Talon chosen (see [`SCREENS`]).
+const TALON: i32 = 9;
 
 /// Opens a page at a stage of [`SCREENS`], with a job that fits.
 pub fn show(ui: &AppWindow, screen: Screen, stage: i32) {
@@ -50,8 +55,10 @@ pub fn show(ui: &AppWindow, screen: Screen, stage: i32) {
     ready.set_answer_present(way == 4);
     ui.global::<AfterState>()
         .set_stage(stage_of(Screen::AfterReset));
+    let talon = stage_of(Screen::Debloat) == TALON;
+    ui.global::<DebloatState>().set_tool(talon.into());
     ui.global::<DebloatState>()
-        .set_stage(stage_of(Screen::Debloat));
+        .set_stage(if talon { 0 } else { stage_of(Screen::Debloat) });
     ui.global::<HealthState>()
         .set_stage(stage_of(Screen::Health));
     match (screen, stage) {
@@ -408,7 +415,7 @@ pub fn fill(ui: &AppWindow) {
     ]));
     let apps = ["Steam", "Discord", "Firefox", "7-Zip", "VLC media player"];
     after.set_apps(m(apps.iter().map(|a| row(a, "")).collect()));
-    after.set_presets(s(&["Light", "Recommended", "Custom"]));
+    after.set_presets(s(&["Light", "Recommended", "Like Talon", "Custom"]));
 
     let opt = |label: &str, detail: &str, checked: bool, admin: bool| OptRow {
         id: label.into(),
@@ -479,8 +486,19 @@ pub fn fill(ui: &AppWindow) {
                 opt("No tailored experiences", "already on", false, false),
                 opt("No web results in Search", "ConnectedSearchUseWeb not set → 0", true, true),
                 opt("Required diagnostic data only", "AllowTelemetry not set → 1", true, true),
-                opt("Turn off Recall snapshots", "DisableAIDataAnalysis not set → 1", true, false),
                 opt("Turn off the telemetry service", "DiagTrack: Automatic → Disabled", false, true),
+                opt("No tips and suggestions", "SubscribedContent-338389Enabled 1 → 0", false, false),
+            ],
+        ),
+        group(
+            "AI features",
+            "1 of 4 ticked",
+            "The Copilot app is in the list of apps.",
+            vec![
+                opt("Turn off Recall snapshots", "DisableAIDataAnalysis not set → 1", true, false),
+                opt("No Click to Do", "DisableClickToDo not set → 1", false, true),
+                opt("No AI in Notepad", "DisableAIFeatures not set → 1", false, true),
+                opt("AI service only when needed", "WSAIFabricSvc: Automatic → Manual", false, true),
             ],
         ),
         group(
@@ -494,6 +512,14 @@ pub fn fill(ui: &AppWindow) {
         ),
     ]));
     debloat.set_change_count(11);
+    debloat.set_talon_found(true);
+    debloat.set_talon_status(
+        "Talon 2026.9.26.18 · C:\\Users\\you\\Downloads\\Talon\\Talon.exe".into(),
+    );
+    debloat.set_talon_update(
+        "Talon 2026.12.20.19 is out. To use it, get it from Talon's page and unzip it.".into(),
+    );
+    debloat.set_talon_new_steps("Remove Clippy".into());
 
     let drivers = ui.global::<DriversState>();
     let hw = |label: &str, value: &str| HwRow {

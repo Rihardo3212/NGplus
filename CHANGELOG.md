@@ -7,6 +7,34 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-25
+
+### Added
+- Debloat & Optimize has a new preset, **Like Talon**: Recommended plus what the
+  outside debloater Talon does, as far as NGplus can undo it. It turns off AI in
+  Edge, Paint and Notepad, Click to Do, offers and tips in Windows and
+  Edge, activity history, app launch tracking, typing history, background apps,
+  the telemetry service and game recording, and removes six more apps (`ngplus
+  optimize --preset like-talon`).
+- AI features have their own group.
+- A choice at the top of Debloat & Optimize: NGplus's own presets or Talon.
+  NGplus remembers it.
+- NGplus says when a newer Talon is out (looked up at most once a day, and not
+  when checking for updates is off).
+
+### Changed
+- NGplus reads what Talon does from your copy of Talon, so new Talon versions
+  work without a new NGplus. Steps NGplus doesn't know are off until you tick
+  them (`--new-steps`), and are named in the preview.
+- Restore: Talon now takes the place of NGplus's preset instead of running
+  before it.
+
+### Fixed
+- With Talon 2026.12 or later, NGplus would have let Talon remove WhatsApp and
+  LinkedIn without showing it in the preview.
+- The Talon preview said Windows Security was left alone. Talon's telemetry step
+  stops it from sending samples to Microsoft; the preview now says so.
+
 ## [0.22.0] - 2026-12-25
 
 ### Added

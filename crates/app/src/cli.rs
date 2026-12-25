@@ -74,13 +74,14 @@ pub enum Command {
         /// Leave out these saved folders, comma separated (by name).
         #[arg(long, value_delimiter = ',')]
         skip_folders: Vec<String>,
-        /// Debloat & Optimize preset: light, recommended or custom (custom =
-        /// recommended plus the profile). Default: the profile's preset.
+        /// Debloat & Optimize preset: light, recommended, like-talon or custom
+        /// (custom = recommended plus the profile). Default: the profile's
+        /// preset.
         #[arg(long)]
         preset: Option<String>,
-        /// Also run Talon before everything else (needs debloat), with the
-        /// options chosen in the app. See `ngplus talon --help`.
-        #[arg(long)]
+        /// Use Talon for debloat instead of a preset, before everything else,
+        /// with the options chosen in the app. See `ngplus talon --help`.
+        #[arg(long, conflicts_with = "preset")]
         talon: bool,
     },
     /// Turn settings that NGplus changed back to how they were.
@@ -99,7 +100,8 @@ pub enum Command {
     /// Debloat & Optimize on its own: restore point, remove preinstalled
     /// apps, apply optimizations.
     Optimize {
-        /// light, recommended or custom. Default: the profile's preset.
+        /// light, recommended, like-talon or custom. Default: the profile's
+        /// preset.
         #[arg(long)]
         preset: Option<String>,
         /// Put back every optimization and reinstall removed apps instead.
@@ -128,6 +130,10 @@ pub enum Command {
         /// Remove Microsoft Edge. Can't be undone.
         #[arg(long)]
         remove_edge: bool,
+        /// Also run steps of a newer Talon that this NGplus doesn't know. The
+        /// preview lists them.
+        #[arg(long)]
+        new_steps: bool,
         #[arg(long)]
         preview: bool,
         #[arg(long, short)]
@@ -280,8 +286,9 @@ fn talon_missing() -> String {
 }
 
 fn parse_preset(name: &str) -> anyhow::Result<Preset> {
-    Preset::from_name(name)
-        .with_context(|| format!("unknown preset \"{name}\"; use light, recommended or custom"))
+    Preset::from_name(name).with_context(|| {
+        format!("unknown preset \"{name}\"; use light, recommended, like-talon or custom")
+    })
 }
 
 fn parse_parts(only: &[String], default: &[Part]) -> anyhow::Result<Vec<Part>> {
@@ -428,6 +435,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
             look,
             remove_xbox,
             remove_edge,
+            new_steps,
             preview,
             yes,
         } => {
@@ -441,6 +449,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
                 look,
                 keep_xbox: !remove_xbox,
                 remove_edge,
+                new_steps,
             };
             let step = ngplus_core::talon::TalonStep::new(talon.exe, options);
             run_steps(vec![Box::new(step)], preview, yes, None, "talon")

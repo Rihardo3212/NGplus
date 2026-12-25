@@ -8,7 +8,8 @@
 //! `Talon.exe` says it is Talon, and runs it unattended (`headless=true`) in
 //! the admin helper, so there is no second admin prompt.
 //!
-//! What Talon does is decided here, with explicit arguments, and never
+//! What Talon does is decided here, with a plan file that lists every step
+//! (Talon skips steps a plan leaves out), and never
 //! includes the steps that go against NGplus's own rules: Windows Update
 //! settings (Talon would delay feature updates for a year and leave out
 //! drivers), the wallpaper, browser and program installs, and Group Policy.
@@ -23,10 +24,14 @@
 //! kept unless the user says otherwise ([`TalonOptions::keep_xbox`]). Edge
 //! is only removed when asked ([`TalonOptions::remove_edge`]).
 //!
+//! Talon is updated often. The plan and the preview are read from the
+//! user's own copy, so a new version needs no new NGplus. Steps NGplus
+//! doesn't know are shown but left off ([`TalonOptions::new_steps`]).
+//!
 //! NGplus can't undo Talon. A restore point is made right before it, and
 //! Talon doesn't run if that fails.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +67,9 @@ pub struct TalonOptions {
     pub keep_xbox: bool,
     /// Remove Microsoft Edge. Can't be undone.
     pub remove_edge: bool,
+    /// Also run steps of a newer Talon that this NGplus doesn't know. The
+    /// preview names them in Talon's words.
+    pub new_steps: bool,
 }
 
 impl Default for TalonOptions {
@@ -70,6 +78,7 @@ impl Default for TalonOptions {
             look: false,
             keep_xbox: true,
             remove_edge: false,
+            new_steps: false,
         }
     }
 }
@@ -248,54 +257,414 @@ fn preset_path(dir: &Path, preset: &str) -> PathBuf {
     dir.join("presets").join(format!("{preset}.json"))
 }
 
+/// What NGplus does with one of Talon's steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    /// Goes against NGplus's own rules, or isn't wanted here.
+    Never,
+    /// Talon's debloat: as the preset has it.
+    Debloat,
+    /// Only with [`TalonOptions::look`].
+    Look,
+    /// Only with [`TalonOptions::remove_edge`].
+    Edge,
+    /// A step this NGplus doesn't know: only with
+    /// [`TalonOptions::new_steps`], and shown in Talon's own words.
+    New,
+}
+
+fn rule(key: &str) -> Rule {
+    match key {
+        "configure-updates"
+        | "apply-background"
+        | "browser-installation"
+        | "program-installation"
+        | "group-policy"
+        | "developer-mode" => Rule::Never,
+        "debloat-windows-phase-one"
+        | "debloat-windows-phase-two"
+        // One step until Talon 2026.12.20.19, two since.
+        | OLD_UNINSTALL_STEP
+        | "uninstall-outlook"
+        | "uninstall-onedrive"
+        | "remove-whatsapp"
+        | "remove-linkedin" => Rule::Debloat,
+        "registry-tweaks" | "unpin-microsoft-store" => Rule::Look,
+        "remove-edge-permanently" => Rule::Edge,
+        // A newer Talon may split or rename what must stay off.
+        k if off_limits(k) => Rule::Never,
+        _ => Rule::New,
+    }
+}
+
+const OLD_UNINSTALL_STEP: &str = "uninstall-outlook-onedrive";
+
+/// Words in the names of steps and options that change what NGplus never
+/// changes (PLAN.md 5.5).
+const OFF_LIMITS: [&str; 6] = [
+    "update",
+    "defender",
+    "smartscreen",
+    "firewall",
+    "uac",
+    "mitigation",
+];
+
+fn off_limits(name: &str) -> bool {
+    let name = name.to_lowercase();
+    OFF_LIMITS.iter().any(|w| name.contains(w))
+}
+
+/// One step or option in Talon's preset.
+#[derive(Debug, Default, Deserialize)]
+struct PresetItem {
+    key: String,
+    #[serde(default)]
+    enabled: bool,
+}
+
 /// The parts of a Talon preset NGplus uses.
 #[derive(Debug, Deserialize)]
 struct PresetFile {
+    #[serde(default)]
+    items: Vec<PresetItem>,
     winutil_config: serde_json::Value,
     win11debloat_args: String,
+    #[serde(default)]
+    registry_changes: serde_json::Value,
 }
 
-/// The config file Talon gets: WinUtil's tweaks and Win11Debloat's options
-/// from the chosen preset, without the Xbox removal when it's kept.
-pub fn config_json(preset_text: &str, opts: &TalonOptions) -> Result<String> {
-    let preset: PresetFile =
-        serde_json::from_str(preset_text).map_err(|e| Error::parse("Talon preset", e))?;
-    let args: Vec<&str> = preset
-        .win11debloat_args
-        .split_whitespace()
-        .filter(|a| !(opts.keep_xbox && GAMING_ARGS.iter().any(|g| g.eq_ignore_ascii_case(a))))
-        .collect();
-    if args.is_empty() || preset.winutil_config.is_null() {
+/// What Talon gets to do, made from one of its own presets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// The steps that run.
+    pub steps: Vec<String>,
+    /// WinUtil's tweaks (phase one).
+    pub winutil: Vec<String>,
+    /// Win11Debloat's options (phase two), without `-Silent`.
+    pub debloat: Vec<String>,
+    /// Steps of Talon's preset this NGplus doesn't know and left off.
+    pub new_steps: Vec<String>,
+    /// The options NGplus took out because they are off limits.
+    pub taken_out: Vec<String>,
+    /// The install plan file Talon gets.
+    json: String,
+}
+
+impl Plan {
+    pub fn runs(&self, step: &str) -> bool {
+        self.steps.iter().any(|s| s == step)
+    }
+
+    fn has_option(&self, option: &str) -> bool {
+        self.debloat.iter().any(|o| o.eq_ignore_ascii_case(option))
+    }
+}
+
+/// Makes the plan from a preset's text. It lists every step of the preset,
+/// on or off. Talon leaves out steps a plan doesn't list, so nothing runs
+/// that isn't in the preview, whatever a newer Talon adds.
+pub fn plan(preset_text: &str, opts: &TalonOptions) -> Result<Plan> {
+    let preset: PresetFile = serde_json::from_str(preset_text.trim_start_matches('\u{feff}'))
+        .map_err(|e| Error::parse("Talon preset", e))?;
+    let mut plan = Plan::default();
+    let mut items = Vec::new();
+    for item in &preset.items {
+        let key = item.key.trim();
+        let on = match rule(key) {
+            Rule::Never => false,
+            Rule::Debloat => item.enabled,
+            Rule::Look => opts.look && item.enabled,
+            Rule::Edge => opts.remove_edge,
+            Rule::New => {
+                if item.enabled && !opts.new_steps {
+                    plan.new_steps.push(key.to_string());
+                }
+                item.enabled && opts.new_steps
+            }
+        };
+        if on {
+            plan.steps.push(key.to_string());
+        }
+        items.push(serde_json::json!({ "key": key, "enabled": on }));
+    }
+    if plan.steps.is_empty() {
         return Err(Error::msg("Talon's preset has no steps"));
     }
-    let config = serde_json::json!({
-        "WinUtil": preset.winutil_config,
-        "Win11Debloat": { "Args": args },
+
+    // Win11Debloat's options. A value ("Default" in "-Apps Default") goes
+    // with the option before it.
+    let mut args: Vec<&str> = Vec::new();
+    let mut keep = true;
+    for arg in preset.win11debloat_args.split_whitespace() {
+        if arg.starts_with('-') {
+            let gaming = GAMING_ARGS.iter().any(|g| g.eq_ignore_ascii_case(arg));
+            let blocked = off_limits(arg);
+            if blocked {
+                plan.taken_out.push(arg.to_string());
+            }
+            keep = !(blocked || gaming && opts.keep_xbox);
+            if keep && !arg.eq_ignore_ascii_case("-Silent") {
+                plan.debloat.push(arg.to_string());
+            }
+        }
+        if keep {
+            args.push(arg);
+        }
+    }
+    if plan.runs("debloat-windows-phase-two") && plan.debloat.is_empty() {
+        return Err(Error::msg("Talon's preset has no Win11Debloat options"));
+    }
+
+    // WinUtil's tweaks: {"WPFTweaks": ["WPFTweaksActivity", ...]}.
+    let mut winutil = preset.winutil_config.clone();
+    if let Some(groups) = winutil.as_object_mut() {
+        for list in groups.values_mut().filter_map(|v| v.as_array_mut()) {
+            list.retain(|v| {
+                let Some(name) = v.as_str() else { return true };
+                let blocked = off_limits(name);
+                let to = if blocked {
+                    &mut plan.taken_out
+                } else {
+                    &mut plan.winutil
+                };
+                to.push(name.to_string());
+                !blocked
+            });
+        }
+    }
+    if plan.runs("debloat-windows-phase-one") && plan.winutil.is_empty() {
+        return Err(Error::msg("Talon's preset has no WinUtil tweaks"));
+    }
+
+    let mut json = serde_json::json!({
+        "version": 1,
+        "selected_preset_key": "custom",
+        "items": items,
+        "winutil_config": winutil,
+        "win11debloat_args": args.join(" "),
     });
-    serde_json::to_string_pretty(&config).map_err(|e| Error::msg(e.to_string()))
+    // Left out, Talon uses its own list.
+    if !preset.registry_changes.is_null() {
+        json["registry_changes"] = preset.registry_changes;
+    }
+    plan.json = serde_json::to_string_pretty(&json).map_err(|e| Error::msg(e.to_string()))?;
+    Ok(plan)
 }
 
-/// Talon's command line. Every step is named, so a newer Talon's defaults
-/// can't turn on something NGplus didn't show.
-pub fn args(opts: &TalonOptions, config: &Path) -> Vec<String> {
-    let flag = |key: &str, on: bool| format!("{key}={on}");
+/// The plan for the Talon in `dir`, from its own preset.
+fn read_plan(dir: &Path, opts: &TalonOptions) -> Result<Plan> {
+    let preset = preset_path(dir, opts.preset());
+    let text = std::fs::read_to_string(&preset).map_err(|e| Error::io("read", &preset, e))?;
+    plan(&text, opts)
+}
+
+/// Talon's command line.
+pub fn args(plan_file: &Path) -> Vec<String> {
     vec![
         "headless=true".into(),
-        format!("config={}", config.display()),
-        // Never: against NGplus's rules, or not wanted here.
-        flag("configure-updates", false),
-        flag("apply-background", false),
-        flag("browser-installation", false),
-        flag("program-installation", false),
-        flag("group-policy", false),
-        // Talon's debloat.
-        flag("uninstall-outlook-onedrive", true),
-        flag("debloat-windows-phase-one", true),
-        flag("debloat-windows-phase-two", true),
-        // The user's choices.
-        flag("registry-tweaks", opts.look),
-        flag("remove-edge-permanently", opts.remove_edge),
+        format!("config={}", plan_file.display()),
     ]
+}
+
+/// Names and descriptions from Talon's own folder, so the preview matches
+/// the version the user has. Whatever is missing falls back to its ID.
+#[derive(Debug, Default)]
+pub struct Texts {
+    /// "remove_whatsapp" → ("Remove WhatsApp", "Removes the WhatsApp app ...")
+    steps: HashMap<String, (String, String)>,
+    /// "disablebing" → "Disable Bing web search ..." (Win11Debloat)
+    options: HashMap<String, String>,
+    /// "WPFTweaksActivity" → "Activity History - Disable" (WinUtil)
+    tweaks: HashMap<String, String>,
+    /// Win11Debloat's telemetry option also changes Windows Security's
+    /// sample submission.
+    pub stops_samples: bool,
+}
+
+impl Texts {
+    pub fn read(dir: &Path) -> Texts {
+        let mut texts = Texts::default();
+        if let Some(v) = read_json(&dir.join("locales").join("en.json")) {
+            texts.add_steps(&v);
+        }
+        let scripts = dir.join("external_scripts");
+        if let Ok(bytes) = std::fs::read(scripts.join("winutil.ps1")) {
+            texts.add_tweaks(&String::from_utf8_lossy(&bytes));
+        }
+        let debloat = std::fs::read_dir(&scripts)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().contains("Win11Debloat"))
+            });
+        if let Some(debloat) = debloat {
+            let config = debloat.join("Config");
+            let translated = config.join("Languages").join("en-US").join("Features.json");
+            for file in [config.join("Features.json"), translated] {
+                if let Some(v) = read_json(&file) {
+                    texts.add_options(&v);
+                }
+            }
+            let telemetry = debloat.join("Regfiles").join("Disable_Telemetry.reg");
+            if let Ok(bytes) = std::fs::read(telemetry) {
+                // UTF-16 or UTF-8: without the zeros the names read the same.
+                let text: Vec<u8> = bytes.into_iter().filter(|b| *b != 0).collect();
+                texts.stops_samples =
+                    String::from_utf8_lossy(&text).contains("SubmitSamplesConsent");
+            }
+        }
+        texts
+    }
+
+    fn add_steps(&mut self, v: &serde_json::Value) {
+        for (key, step) in v["steps"].as_object().into_iter().flatten() {
+            if let Some(text) = step["text"].as_str() {
+                let tip = step["tooltip"].as_str().unwrap_or("");
+                self.steps
+                    .insert(key.clone(), (text.to_string(), tip.to_string()));
+            }
+        }
+    }
+
+    /// `Features` is a list with IDs, or (translations) names by ID.
+    fn add_options(&mut self, v: &serde_json::Value) {
+        let mut add = |id: &str, label: &serde_json::Value| {
+            if let Some(label) = label.as_str().filter(|l| !l.is_empty()) {
+                self.options.insert(id.to_lowercase(), label.to_string());
+            }
+        };
+        match &v["Features"] {
+            serde_json::Value::Array(list) => {
+                for f in list {
+                    if let Some(id) = f["FeatureId"].as_str() {
+                        add(id, &f["Label"]);
+                    }
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (id, f) in map {
+                    add(id, &f["Label"]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// WinUtil is one script with its catalogs inside:
+    /// `$sync.configs.tweaks = @'` JSON `'@`.
+    fn add_tweaks(&mut self, script: &str) {
+        let Some(start) = script.find("$sync.configs.tweaks") else {
+            return;
+        };
+        let rest = &script[start..];
+        let json = rest
+            .find("@'")
+            .map(|i| &rest[i + 2..])
+            .and_then(|r| r.find("\n'@").map(|end| &r[..end]));
+        let Some(Ok(v)) = json.map(serde_json::from_str::<serde_json::Value>) else {
+            return;
+        };
+        for (id, t) in v.as_object().into_iter().flatten() {
+            let name = t["Content"].as_str().or(t["content"].as_str());
+            if let Some(name) = name {
+                self.tweaks.insert(id.clone(), name.trim().to_string());
+            }
+        }
+    }
+
+    /// A step's name and description.
+    pub fn step(&self, key: &str) -> (String, String) {
+        self.steps
+            .get(&key.replace('-', "_"))
+            .cloned()
+            .unwrap_or_else(|| {
+                let words = key.replace(['-', '_'], " ");
+                let mut chars = words.chars();
+                let name = match chars.next() {
+                    Some(c) => c.to_uppercase().chain(chars).collect(),
+                    None => words,
+                };
+                (name, String::new())
+            })
+    }
+
+    fn option(&self, arg: &str) -> String {
+        let id = arg.trim_start_matches('-');
+        self.options
+            .get(&id.to_lowercase())
+            .cloned()
+            .unwrap_or_else(|| spaced(id))
+    }
+
+    fn tweak(&self, id: &str) -> String {
+        self.tweaks
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| spaced(id.trim_start_matches("WPFTweaks")))
+    }
+}
+
+/// "DisableEdgeAds" → "Disable Edge Ads"
+fn spaced(id: &str) -> String {
+    let mut out = String::new();
+    let mut last_lower = false;
+    for c in id.chars() {
+        if c.is_uppercase() && last_lower {
+            out.push(' ');
+        }
+        last_lower = c.is_lowercase() || c.is_ascii_digit();
+        out.push(c);
+    }
+    out
+}
+
+fn read_json(path: &Path) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+}
+
+/// Names of the steps in this Talon that NGplus doesn't know yet.
+pub fn new_steps(talon: &Talon, opts: &TalonOptions) -> Vec<String> {
+    let off = TalonOptions {
+        new_steps: false,
+        ..*opts
+    };
+    let Ok(plan) = read_plan(talon.dir(), &off) else {
+        return Vec::new();
+    };
+    if plan.new_steps.is_empty() {
+        return Vec::new();
+    }
+    let texts = Texts::read(talon.dir());
+    plan.new_steps.iter().map(|k| texts.step(k).0).collect()
+}
+
+/// `owner/name` of Talon's GitHub repository. Only its version number is
+/// read; the download is on [`PAGE`].
+const REPO: &str = "ravendevteam/talon";
+
+/// The newest Talon version, from its GitHub releases.
+pub fn latest_version() -> Result<String> {
+    let tag = crate::update::latest_tag(REPO)?;
+    Ok(tag.trim_start_matches(['v', 'V']).to_string())
+}
+
+/// Whether version `latest` ("2026.12.20.19") is newer than `have`. `false`
+/// when either isn't a version.
+pub fn is_newer(latest: &str, have: &str) -> bool {
+    fn numbers(v: &str) -> Option<Vec<u32>> {
+        let v = v.trim().trim_start_matches(['v', 'V']);
+        v.split('-')
+            .next()?
+            .split('.')
+            .map(|p| p.parse().ok())
+            .collect()
+    }
+    matches!((numbers(latest), numbers(have)), (Some(l), Some(h)) if l > h)
 }
 
 /// The message of one line of Talon's log:
@@ -341,14 +710,12 @@ pub fn run(
 ) -> Result<String> {
     let talon = check(exe)?;
     let dir = talon.dir().to_path_buf();
-    let preset = preset_path(&dir, opts.preset());
-    let text = std::fs::read_to_string(&preset).map_err(|e| Error::io("read", &preset, e))?;
-    let config_text = config_json(&text, opts)?;
-    let config = std::env::temp_dir().join("ngplus-talon-config.json");
-    std::fs::write(&config, config_text).map_err(|e| Error::io("write", &config, e))?;
+    let plan = read_plan(&dir, opts)?;
+    let config = std::env::temp_dir().join("ngplus-talon-plan.json");
+    std::fs::write(&config, &plan.json).map_err(|e| Error::io("write", &config, e))?;
 
     let mut cmd = process::command(&talon.exe.to_string_lossy());
-    cmd.args(args(opts, &config)).current_dir(&dir);
+    cmd.args(args(&config)).current_dir(&dir);
     let mut tail: VecDeque<String> = VecDeque::new();
     let result = process::run_streaming(cmd, cancel, |line| {
         if tail.len() == 40 {
@@ -444,100 +811,146 @@ impl TalonStep {
     }
 }
 
-/// What Talon will change, for the preview.
-pub fn preview_items(talon: &Talon, opts: &TalonOptions) -> Vec<PreviewItem> {
+/// What Talon will change, for the preview: Talon's own names for its steps
+/// and options, plus what NGplus knows about them.
+pub fn preview_items(
+    talon: &Talon,
+    opts: &TalonOptions,
+    plan: &Plan,
+    texts: &Texts,
+) -> Vec<PreviewItem> {
+    let item = |kind, label: &str, detail: &str| PreviewItem::new(kind, label, detail);
     let mut items = vec![
-        PreviewItem::new(
+        item(
             ItemKind::Warning,
             "Outside tool: NGplus can't undo it",
             "Talon is made by Raven Technologies Group, not NGplus. Undo all in Debloat & Optimize doesn't cover it; the restore point does.",
         ),
-        PreviewItem::new(ItemKind::Info, talon.describe(), talon.exe.display().to_string()),
         PreviewItem::new(
+            ItemKind::Info,
+            talon.describe(),
+            talon.exe.display().to_string(),
+        ),
+        item(
             ItemKind::Add,
             "Restore point",
             "made first; Talon doesn't run without it",
         )
         .admin(true),
-        PreviewItem::new(
-            ItemKind::Remove,
-            "Preinstalled Store apps",
-            "the extras on Win11Debloat's default list; they can be installed again from the Store",
-        )
-        .admin(true),
-        PreviewItem::new(
-            ItemKind::Remove,
-            "OneDrive and the new Outlook",
-            "uninstalled. Files in your OneDrive folder stay on this PC; files only in the cloud stay online",
-        )
-        .admin(true),
-        PreviewItem::new(
-            ItemKind::Remove,
-            "Taskbar pins",
-            "cleared, and the Task View button hidden (Talon does this when it removes OneDrive and Outlook)",
-        )
-        .admin(true),
-        PreviewItem::new(
-            ItemKind::Change,
-            "Privacy and ads",
-            "telemetry, activity history, tips and suggestions, Bing in Start, Store search suggestions, ads in Settings and Edge off",
-        )
-        .admin(true),
-        PreviewItem::new(
-            ItemKind::Change,
-            "AI features",
-            "Copilot, Recall, Click to Do, and AI in Paint, Notepad and Edge off; Windows AI packages removed",
-        )
-        .admin(true),
-        PreviewItem::new(
-            ItemKind::Change,
-            "Performance",
-            "background Store apps, widgets, Game DVR, Delivery Optimization and mouse acceleration off; a few services set to start only when needed; Internet Connection Sharing and Offline Files off",
-        )
-        .admin(true),
     ];
-    items.push(if opts.look {
-        PreviewItem::new(
-            ItemKind::Change,
-            "Look (Talon's standard preset)",
-            "taskbar on the left, search box hidden, older right-click menu, Explorer opens This PC, Start pins cleared for every account, Snap layouts off, dark mode, visual effects set for performance",
-        )
-        .admin(true)
-    } else {
-        PreviewItem::new(
-            ItemKind::Info,
-            "Look",
-            "left as it is (Talon's \"no visual changes\" preset)",
-        )
-    });
-    items.push(if opts.keep_xbox {
-        PreviewItem::new(
+    if plan.runs("debloat-windows-phase-two") && plan.has_option("-RemoveApps") {
+        items.push(
+            item(
+                ItemKind::Remove,
+                "Preinstalled Store apps",
+                "the ones on Win11Debloat's default list; they can be installed again from the Store",
+            )
+            .admin(true),
+        );
+    }
+    for key in &plan.steps {
+        // The two debloat phases are listed option by option below.
+        if key.starts_with("debloat-windows-phase") {
+            continue;
+        }
+        let (name, tip) = texts.step(key);
+        let (kind, detail) = match key.as_str() {
+            "remove-edge-permanently" => (
+                ItemKind::Remove,
+                "removed for good. Your Edge profile and WebView2 (which other apps use) stay. Have another browser ready".to_string(),
+            ),
+            "uninstall-onedrive" => (
+                ItemKind::Remove,
+                "files in your OneDrive folder stay on this PC; files only in the cloud stay online".into(),
+            ),
+            OLD_UNINSTALL_STEP => (
+                ItemKind::Remove,
+                "files in your OneDrive folder stay on this PC; files only in the cloud stay online. This Talon also clears the taskbar pins and hides the Task View button here".into(),
+            ),
+            k if k.starts_with("remove") || k.starts_with("uninstall") => (ItemKind::Remove, tip),
+            _ => (ItemKind::Change, tip),
+        };
+        items.push(PreviewItem::new(kind, name, detail).admin(true));
+    }
+    if plan.runs("debloat-windows-phase-two") {
+        for arg in &plan.debloat {
+            if ["-RemoveApps", "-Apps"]
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(arg))
+            {
+                continue;
+            }
+            let kind = if arg.to_lowercase().starts_with("-remove") {
+                ItemKind::Remove
+            } else {
+                ItemKind::Change
+            };
+            let detail = if arg.eq_ignore_ascii_case(GAMING_ARGS[0]) {
+                "some Game Pass and Xbox games need them"
+            } else {
+                ""
+            };
+            items.push(PreviewItem::new(kind, texts.option(arg), detail).admin(true));
+        }
+        if texts.stops_samples && plan.has_option("-DisableTelemetry") {
+            items.push(item(
+                ItemKind::Warning,
+                "Windows Security stops sending file samples",
+                "part of Talon's telemetry option, which also turns off Windows Error Reporting. Virus protection itself stays on",
+            ));
+        }
+    }
+    if plan.runs("debloat-windows-phase-one") {
+        for id in &plan.winutil {
+            items.push(
+                PreviewItem::new(
+                    ItemKind::Change,
+                    texts.tweak(id),
+                    "by WinUtil, which Talon uses",
+                )
+                .admin(true),
+            );
+        }
+    }
+    if opts.keep_xbox {
+        items.push(item(
             ItemKind::Info,
             "Xbox app and Game Bar",
             "kept (Talon's presets remove them)",
-        )
-    } else {
-        PreviewItem::new(
-            ItemKind::Remove,
-            "Xbox app and Game Bar",
-            "removed; some Game Pass and Xbox games need them",
-        )
-        .admin(true)
-    });
-    items.push(if opts.remove_edge {
-        PreviewItem::new(
-            ItemKind::Remove,
-            "Microsoft Edge",
-            "removed for good. Your Edge profile and WebView2 (which other apps use) stay. Have another browser ready",
-        )
-        .admin(true)
-    } else {
-        PreviewItem::new(ItemKind::Info, "Microsoft Edge", "kept")
-    });
-    items.push(PreviewItem::new(
+        ));
+    }
+    if !opts.remove_edge {
+        items.push(item(ItemKind::Info, "Microsoft Edge", "kept"));
+    }
+    if !opts.look {
+        items.push(item(
+            ItemKind::Info,
+            "Look",
+            "left as it is (Talon's \"no visual changes\" preset)",
+        ));
+    }
+    for key in &plan.new_steps {
+        let (name, tip) = texts.step(key);
+        items.push(PreviewItem::new(
+            ItemKind::Info,
+            format!("New in Talon, left off: {name}"),
+            tip,
+        ));
+    }
+    if !plan.taken_out.is_empty() {
+        items.push(PreviewItem::new(
+            ItemKind::Info,
+            "Taken out of Talon's preset",
+            format!(
+                "{}: NGplus never changes Windows Update or Windows Security",
+                plan.taken_out.join(", ")
+            ),
+        ));
+    }
+    items.push(item(
         ItemKind::Info,
         "Left alone",
-        "Windows Update settings, Windows Security, your wallpaper; no browser or other programs are installed",
+        "Windows Update settings and your wallpaper; no browser or other programs are installed",
     ));
     items.push(PreviewItem::new(
         ItemKind::Info,
@@ -562,7 +975,12 @@ impl Step for TalonStep {
                 "{}: an outside debloater, after a restore point",
                 talon.describe()
             ),
-            items: preview_items(&talon, &self.opts),
+            items: preview_items(
+                &talon,
+                &self.opts,
+                &read_plan(talon.dir(), &self.opts)?,
+                &Texts::read(talon.dir()),
+            ),
         })
     }
 
@@ -680,42 +1098,90 @@ fn short(message: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Like Talon 2026.12.20.19's preset, shortened, with a made-up new step.
     const STANDARD: &str = r#"{
         "preset_key": "standard",
-        "items": [],
-        "winutil_config": {"WPFTweaks": ["WPFTweaksActivity", "WPFTweaksRemoveOneDrive"]},
-        "win11debloat_args": "-Silent -RemoveApps -RemoveGamingApps -DisableGameBarIntegration -DisableTelemetry",
+        "version": 1,
+        "items": [
+            {"key": "remove-edge-permanently", "enabled": true},
+            {"key": "uninstall-outlook", "enabled": true},
+            {"key": "uninstall-onedrive", "enabled": true},
+            {"key": "remove-whatsapp", "enabled": true},
+            {"key": "browser-installation", "enabled": true},
+            {"key": "program-installation", "enabled": false},
+            {"key": "debloat-windows-phase-one", "enabled": true},
+            {"key": "debloat-windows-phase-two", "enabled": true},
+            {"key": "unpin-microsoft-store", "enabled": true},
+            {"key": "registry-tweaks", "enabled": true},
+            {"key": "configure-updates", "enabled": true},
+            {"key": "group-policy", "enabled": false},
+            {"key": "apply-background", "enabled": true},
+            {"key": "remove-clippy", "enabled": true},
+            {"key": "pause-updates-forever", "enabled": true}
+        ],
+        "winutil_config": {"WPFTweaks": ["WPFTweaksActivity", "WPFTweaksRemoveOneDrive", "WPFTweaksDisableUpdates"]},
+        "win11debloat_args": "-Silent -RemoveApps -Apps Default -RemoveGamingApps -DisableGameBarIntegration -DisableTelemetry -DisableUpdateASAP",
         "registry_changes": null
     }"#;
 
-    #[test]
-    fn arguments_name_every_step_and_never_touch_updates() {
-        let args = args(&TalonOptions::default(), Path::new(r"C:\Temp dir\cfg.json"));
-        assert_eq!(args[0], "headless=true");
-        assert!(args.contains(&r"config=C:\Temp dir\cfg.json".to_string()));
-        for off in [
-            "configure-updates=false",
-            "apply-background=false",
-            "browser-installation=false",
-            "program-installation=false",
-            "group-policy=false",
-            "registry-tweaks=false",
-            "remove-edge-permanently=false",
-        ] {
-            assert!(args.contains(&off.to_string()), "{off}");
-        }
-        // Every key=value, as Talon requires.
-        assert!(args.iter().all(|a| a.contains('=')));
+    fn planned(opts: TalonOptions) -> (Plan, serde_json::Value) {
+        let plan = plan(STANDARD, &opts).unwrap();
+        let json = serde_json::from_str(&plan.json).unwrap();
+        (plan, json)
+    }
 
+    #[test]
+    fn plan_lists_every_step_and_never_touches_updates() {
         let all = TalonOptions {
             look: true,
             keep_xbox: false,
             remove_edge: true,
+            new_steps: true,
         };
-        let args = super::args(&all, Path::new("c.json"));
-        assert!(args.contains(&"registry-tweaks=true".to_string()));
-        assert!(args.contains(&"remove-edge-permanently=true".to_string()));
-        assert!(args.contains(&"configure-updates=false".to_string()));
+        for opts in [TalonOptions::default(), all] {
+            let (plan, json) = planned(opts);
+            let items = json["items"].as_array().unwrap();
+            assert_eq!(items.len(), 15, "steps left out of the plan stay off too");
+            for key in [
+                "configure-updates",
+                "apply-background",
+                "browser-installation",
+                "program-installation",
+                "group-policy",
+                "pause-updates-forever",
+            ] {
+                assert!(!plan.runs(key), "{key}");
+                let item = items.iter().find(|i| i["key"] == key).unwrap();
+                assert_eq!(item["enabled"], false, "{key}");
+            }
+            assert!(!plan.json.contains("-DisableUpdateASAP"));
+            assert!(!plan.json.contains("WPFTweaksDisableUpdates"));
+            assert_eq!(
+                plan.taken_out,
+                ["-DisableUpdateASAP", "WPFTweaksDisableUpdates"]
+            );
+            assert!(plan.runs("uninstall-onedrive") && plan.runs("remove-whatsapp"));
+            assert_eq!(plan.runs("registry-tweaks"), opts.look);
+            assert_eq!(plan.runs("unpin-microsoft-store"), opts.look);
+            assert_eq!(plan.runs("remove-edge-permanently"), opts.remove_edge);
+            // Talon falls back to its own list; `null` is what presets have.
+            assert!(json.get("registry_changes").is_none());
+        }
+        let args = args(Path::new(r"C:\Temp dir\plan.json"));
+        assert_eq!(args, ["headless=true", r"config=C:\Temp dir\plan.json"]);
+    }
+
+    #[test]
+    fn steps_ngplus_doesnt_know_wait_for_the_user() {
+        let (plan, _) = planned(TalonOptions::default());
+        assert!(!plan.runs("remove-clippy"));
+        assert_eq!(plan.new_steps, ["remove-clippy"]);
+        let (plan, _) = planned(TalonOptions {
+            new_steps: true,
+            ..Default::default()
+        });
+        assert!(plan.runs("remove-clippy"));
+        assert!(plan.new_steps.is_empty());
     }
 
     #[test]
@@ -732,39 +1198,101 @@ mod tests {
     }
 
     #[test]
-    fn config_keeps_xbox_unless_asked() {
-        let kept = config_json(STANDARD, &TalonOptions::default()).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&kept).unwrap();
-        let args: Vec<&str> = v["Win11Debloat"]["Args"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| a.as_str().unwrap())
-            .collect();
-        assert_eq!(args, ["-Silent", "-RemoveApps", "-DisableTelemetry"]);
+    fn plan_keeps_xbox_unless_asked() {
+        let (plan, json) = planned(TalonOptions::default());
         assert_eq!(
-            v["WinUtil"]["WPFTweaks"][1].as_str(),
-            Some("WPFTweaksRemoveOneDrive")
+            json["win11debloat_args"],
+            "-Silent -RemoveApps -Apps Default -DisableTelemetry"
         );
-
-        let removed = config_json(
-            STANDARD,
-            &TalonOptions {
-                keep_xbox: false,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert!(removed.contains("-RemoveGamingApps"));
-        assert!(removed.contains("-DisableGameBarIntegration"));
+        assert_eq!(plan.debloat, ["-RemoveApps", "-Apps", "-DisableTelemetry"]);
+        assert_eq!(
+            json["winutil_config"]["WPFTweaks"][1],
+            "WPFTweaksRemoveOneDrive"
+        );
+        let (plan, _) = planned(TalonOptions {
+            keep_xbox: false,
+            ..Default::default()
+        });
+        assert!(plan.has_option("-RemoveGamingApps"));
+        assert!(plan.has_option("-DisableGameBarIntegration"));
     }
 
     #[test]
-    fn config_needs_a_real_preset() {
-        assert!(config_json("{}", &TalonOptions::default()).is_err());
-        assert!(config_json("not json", &TalonOptions::default()).is_err());
-        let empty = r#"{"winutil_config": {"WPFTweaks": []}, "win11debloat_args": "  "}"#;
-        assert!(config_json(empty, &TalonOptions::default()).is_err());
+    fn plan_needs_a_real_preset() {
+        let bad = |text: &str| plan(text, &TalonOptions::default()).is_err();
+        assert!(bad("{}"));
+        assert!(bad("not json"));
+        assert!(bad(
+            r#"{"items": [], "winutil_config": {}, "win11debloat_args": "-X"}"#
+        ));
+        assert!(bad(
+            r#"{"items": [{"key": "debloat-windows-phase-two", "enabled": true}],
+                "winutil_config": {"WPFTweaks": []}, "win11debloat_args": " -Silent "}"#
+        ));
+    }
+
+    #[test]
+    fn talon_versions_compare_by_number() {
+        assert!(is_newer("2026.12.20.19", "2026.9.26.18"));
+        assert!(is_newer("v2026.4.2.16-HOTFIX", "2026.4.2.15"));
+        assert!(!is_newer("2026.9.26.18", "2026.9.26.18"));
+        assert!(!is_newer("2026.9.26.18", "2026.12.20.19"));
+        assert!(!is_newer("2026.9.26.18", "(version unknown)"));
+        assert!(!is_newer("nightly", "2026.9.26.18"));
+    }
+
+    #[test]
+    fn names_come_from_talons_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "locales/en.json",
+            r#"{"steps": {"remove_clippy": {"text": "Remove Clippy", "tooltip": "It looks like you're debloating."}}}"#,
+        );
+        let debloat = "external_scripts/Raphire-Win11Debloat-abc";
+        write(
+            &format!("{debloat}/Config/Features.json"),
+            r#"{"Features": [{"FeatureId": "DisableBing", "Label": "No Bing"}, {"FeatureId": "Old", "Label": "Kept"}]}"#,
+        );
+        write(
+            &format!("{debloat}/Config/Languages/en-US/Features.json"),
+            "\u{feff}{\"Features\": {\"DisableBing\": {\"Label\": \"Disable Bing\"}}}",
+        );
+        let reg: Vec<u8> = "\"SubmitSamplesConsent\"=dword:00000002"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let regfile = dir
+            .path()
+            .join(debloat)
+            .join("Regfiles/Disable_Telemetry.reg");
+        std::fs::create_dir_all(regfile.parent().unwrap()).unwrap();
+        std::fs::write(regfile, reg).unwrap();
+        write(
+            "external_scripts/winutil.ps1",
+            "$x = 1\r\n$sync.configs.tweaks = @'\r\n{\"WPFTweaksActivity\": {\"Content\": \"Activity History - Disable\"}}\r\n'@\r\n",
+        );
+
+        let t = Texts::read(dir.path());
+        assert_eq!(t.step("remove-clippy").0, "Remove Clippy");
+        assert_eq!(t.step("remove-something-else").0, "Remove something else");
+        assert_eq!(t.option("-DisableBing"), "Disable Bing");
+        assert_eq!(t.option("-Old"), "Kept");
+        assert_eq!(t.option("-DisableEdgeAds"), "Disable Edge Ads");
+        assert_eq!(t.tweak("WPFTweaksActivity"), "Activity History - Disable");
+        assert_eq!(
+            t.tweak("WPFTweaksDisableStoreSearch"),
+            "Disable Store Search"
+        );
+        assert!(t.stops_samples);
+        // An empty folder: names made from the IDs.
+        let none = Texts::read(&dir.path().join("nothing"));
+        assert_eq!(none.step("remove-clippy").0, "Remove clippy");
+        assert!(!none.stops_samples);
     }
 
     #[test]
@@ -872,27 +1400,53 @@ mod tests {
     fn preview_says_what_stays_and_what_cant_be_undone() {
         let talon = Talon {
             exe: PathBuf::from(r"D:\Talon\Talon.exe"),
-            version: "2026.9.26.18".into(),
+            version: "2026.12.20.19".into(),
         };
-        let items = preview_items(&talon, &TalonOptions::default());
+        let texts = Texts {
+            stops_samples: true,
+            ..Default::default()
+        };
+        let show = |opts: TalonOptions| {
+            preview_items(&talon, &opts, &plan(STANDARD, &opts).unwrap(), &texts)
+        };
+        let items = show(TalonOptions::default());
         assert_eq!(items[0].kind, ItemKind::Warning);
-        let find = |label: &str| items.iter().find(|i| i.label == label).unwrap();
+        let find = |label: &str| {
+            items
+                .iter()
+                .find(|i| i.label == label)
+                .unwrap_or_else(|| panic!("{label}"))
+        };
         assert_eq!(find("Xbox app and Game Bar").kind, ItemKind::Info);
         assert_eq!(find("Microsoft Edge").kind, ItemKind::Info);
-        assert!(find("Left alone").detail.contains("Windows Update"));
-
-        let all = preview_items(
-            &talon,
-            &TalonOptions {
-                look: true,
-                keep_xbox: false,
-                remove_edge: true,
-            },
+        assert_eq!(find("Remove whatsapp").kind, ItemKind::Remove);
+        assert_eq!(
+            find("New in Talon, left off: Remove clippy").kind,
+            ItemKind::Info
         );
+        assert_eq!(
+            find("Windows Security stops sending file samples").kind,
+            ItemKind::Warning
+        );
+        assert!(find("Left alone").detail.contains("Windows Update"));
+        assert!(
+            find("Taken out of Talon's preset")
+                .detail
+                .contains("-DisableUpdateASAP")
+        );
+
+        let all = show(TalonOptions {
+            look: true,
+            keep_xbox: false,
+            remove_edge: true,
+            new_steps: true,
+        });
         let find = |label: &str| all.iter().find(|i| i.label == label).unwrap();
-        assert_eq!(find("Xbox app and Game Bar").kind, ItemKind::Remove);
-        assert_eq!(find("Microsoft Edge").kind, ItemKind::Remove);
-        assert!(all.iter().any(|i| i.label.starts_with("Look (")));
+        assert_eq!(find("Remove Gaming Apps").kind, ItemKind::Remove);
+        assert_eq!(find("Remove edge permanently").kind, ItemKind::Remove);
+        assert_eq!(find("Remove clippy").kind, ItemKind::Remove);
+        assert_eq!(find("Registry tweaks").kind, ItemKind::Change);
+        assert!(!all.iter().any(|i| i.label == "Look"));
     }
 
     #[test]

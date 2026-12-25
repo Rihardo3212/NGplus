@@ -64,12 +64,15 @@ pub enum TweakKind {
 }
 
 /// The smallest Debloat & Optimize preset a tweak or app belongs to.
-/// Light ⊂ Recommended ⊂ Custom.
+/// Light ⊂ Recommended ⊂ Like Talon ⊂ Custom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
     Light,
     Recommended,
+    /// "Like Talon": what the outside debloater Talon does, as far as it can
+    /// be undone and doesn't touch the "Never do" list.
+    Talon,
     /// Offered in Custom only, never ticked by a preset.
     Custom,
 }
@@ -79,6 +82,7 @@ impl Preset {
         match name.trim().to_lowercase().as_str() {
             "light" => Some(Preset::Light),
             "recommended" => Some(Preset::Recommended),
+            "talon" | "like-talon" | "like talon" => Some(Preset::Talon),
             "custom" => Some(Preset::Custom),
             _ => None,
         }
@@ -88,6 +92,7 @@ impl Preset {
         match self {
             Preset::Light => "Light",
             Preset::Recommended => "Recommended",
+            Preset::Talon => "Like Talon",
             Preset::Custom => "Custom",
         }
     }
@@ -98,6 +103,7 @@ impl Preset {
         match self {
             Preset::Light => member == Preset::Light,
             Preset::Recommended | Preset::Custom => member <= Preset::Recommended,
+            Preset::Talon => member <= Preset::Talon,
         }
     }
 }
@@ -1592,6 +1598,12 @@ on = 1
         assert!(Preset::Recommended.includes(Preset::Light));
         assert!(!Preset::Recommended.includes(Preset::Custom));
         assert!(Preset::Custom.includes(Preset::Recommended));
+        assert!(!Preset::Recommended.includes(Preset::Talon));
+        assert!(!Preset::Custom.includes(Preset::Talon));
+        assert!(Preset::Talon.includes(Preset::Recommended));
+        assert!(Preset::Talon.includes(Preset::Talon));
+        assert!(!Preset::Talon.includes(Preset::Custom));
+        assert_eq!(Preset::from_name("Like Talon"), Some(Preset::Talon));
         assert!(
             !Preset::Custom.includes(Preset::Custom),
             "custom-only stays unticked"

@@ -148,8 +148,44 @@ fn debloat_presets_and_rows_call_back() {
     press(&ui, "Light");
     press(&ui, "Custom");
     press(&ui, "Example tweak");
-    assert_eq!(*presets.borrow(), vec![0, 2]);
+    press(&ui, "Like Talon");
+    assert_eq!(*presets.borrow(), vec![0, 3, 2]);
     assert_eq!(*toggles.borrow(), vec![(0, 0)]);
+}
+
+#[test]
+fn talon_is_a_choice_of_its_own() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let state = ui.global::<DebloatState>();
+    let weak = ui.as_weak();
+    state.on_set_tool(move |i| weak.unwrap().global::<DebloatState>().set_tool(i));
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = calls.clone();
+    state.on_talon_option(move |i| sink.borrow_mut().push(i));
+    let sink = calls.clone();
+    state.on_talon_preview(move || sink.borrow_mut().push(100));
+    let shown = |label: &str| {
+        ElementHandle::find_by_accessible_label(&ui, label)
+            .next()
+            .is_some()
+    };
+
+    press(&ui, "Debloat & Optimize");
+    assert!(shown("Light") && !shown("Preview Talon"));
+    press(&ui, "Talon");
+    assert!(!shown("Light") && shown("Preview Talon"));
+    // Nothing to choose until Talon is found.
+    assert!(!shown("Remove Microsoft Edge"));
+    state.set_talon_found(true);
+    let new_steps = "Also run this Talon's new steps: Remove Clippy";
+    assert!(!shown(new_steps));
+    state.set_talon_new_steps("Remove Clippy".into());
+    press(&ui, new_steps);
+    press(&ui, "Preview Talon");
+    assert_eq!(*calls.borrow(), vec![3, 100]);
+    press(&ui, "NGplus's own");
+    assert!(shown("Light"));
 }
 
 #[test]

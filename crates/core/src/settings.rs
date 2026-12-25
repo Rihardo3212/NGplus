@@ -60,9 +60,42 @@ pub struct TalonSettings {
     /// `Talon.exe` the user picked; when unset (or gone) it's looked for.
     pub path: Option<String>,
     pub options: crate::talon::TalonOptions,
+    /// Debloat & Optimize opens on Talon instead of NGplus's own presets.
+    pub preferred: bool,
+    /// The newest Talon version found, and when it was looked up.
+    pub latest: Option<String>,
+    pub last_check: Option<String>,
 }
 
 impl TalonSettings {
+    /// The newest Talon version. Asks GitHub at most once a day and not at
+    /// all when checking for updates is off; `None` if it isn't known.
+    /// Call it on a worker thread.
+    pub fn newest() -> Option<String> {
+        let settings = Settings::load();
+        let now = chrono::Local::now().fixed_offset();
+        if !settings.check_for_updates
+            || !crate::update::due(settings.talon.last_check.as_deref(), now)
+        {
+            return settings.talon.latest;
+        }
+        let found = crate::talon::latest_version();
+        if let Err(e) = &found {
+            tracing::info!(%e, "couldn't look up the newest Talon");
+        }
+        // Loaded again: something else may have been saved meanwhile.
+        let mut settings = Settings::load();
+        let Ok(found) = found else {
+            return settings.talon.latest;
+        };
+        settings.talon.latest = Some(found.clone());
+        settings.talon.last_check = Some(now.to_rfc3339());
+        if let Err(e) = settings.save() {
+            tracing::warn!(%e, "could not save the newest Talon version");
+        }
+        Some(found)
+    }
+
     /// The picked `Talon.exe` if it's still a Talon folder, otherwise the
     /// newest one in the backup folder, Downloads or the Desktop. Only
     /// looks at files.

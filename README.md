@@ -40,7 +40,7 @@ NGplus turns it into three steps, always in view in the sidebar:
 | 🕹️ | **Game folders** | Games on other drives don't need downloading again: Epic installs are re-linked for you, and Steam and GOG get step-by-step instructions for each folder |
 | 📁 | **Folders** | Any folders you pick, with exclude patterns; paths work for any username |
 | ⚙️ | **Settings** | Dark mode, file extensions, taskbar alignment, mouse acceleration, the Sticky Keys pop-up and more, re-applied after the reset |
-| ⚡ | **Debloat & Optimize** | Light / Recommended / Custom presets: remove preinstalled apps, turn off ads, tips, Bing search, Copilot and Recall. Optionally runs [Talon](https://raventechnologiesgroup.com/talon) too, an outside debloater that goes further (see below) |
+| ⚡ | **Debloat & Optimize** | Light / Recommended / Like Talon / Custom presets: remove preinstalled apps, turn off ads, tips, Bing search, Copilot, Recall and other AI features. Or use [Talon](https://raventechnologiesgroup.com/talon) itself instead, an outside debloater that goes further (see below) |
 | 🔧 | **Drivers** | Finds your graphics card, processor and motherboard, installs the NVIDIA app or Intel Driver & Support Assistant with winget, and opens the right driver pages (after Windows Update) |
 | 🩺 | **PC Health** | Shows what crept in since your fresh install (startup apps, services, tasks, programs), turns it off with one click (always undoable), clears temp files and shader caches, and can check once a week by itself |
 | 🧭 | **Reset guide** | Walks you through reinstalling from an ISO, *Reset this PC* or a USB stick, with the right warnings. Afterwards *Restore* can remove the old Windows (`C:\Windows.old`) once everything is back, if you tick it |
@@ -92,6 +92,7 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 16 | Remove the old Windows (`C:\Windows.old`) after a restore, only if everything worked | ✅ Done (v0.18.0), VM tested |
 | 17 | Run Talon (an outside debloater) from Debloat & Optimize and Restore, after a restore point | ✅ Done (v0.19.0), finding Talon fixed and VM tested (v0.19.1) |
 | 18 | New design around the reset (Back up → Reset Windows → Restore), light and dark, safer jobs and previews | ✅ Done (v0.21.0), VM tested |
+| 19 | "Like Talon" preset with undo; NGplus or Talon as a choice, and new Talon versions work without a new NGplus | ✅ Done (v0.23.0), preset VM tested |
 
 The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design/).
 
@@ -104,7 +105,7 @@ The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design
   <img src="docs/screenshots/restore-choose.png" width="410" alt="Restore: choose apps, saves, folders and settings to bring back">
 </p>
 <p align="center">
-  <img src="docs/screenshots/debloat-optimize.png" width="410" alt="Debloat & Optimize: Light, Recommended or Custom, with every change shown as current → new">
+  <img src="docs/screenshots/debloat-optimize.png" width="410" alt="Debloat & Optimize: Light, Recommended, Like Talon or Custom, with every change shown as current → new">
   <img src="docs/screenshots/drivers.png" width="410" alt="Drivers: the detected hardware and the right download pages">
 </p>
 <p align="center">
@@ -124,9 +125,10 @@ ngplus restore --from E:\NewGamePlus --only apps --yes
 ngplus restore --only folders --replace-existing   # keep both when a file differs
 ngplus undo --all --preview            # settings NGplus changed, back to before
 ngplus optimize --preset recommended --preview   # Debloat & Optimize on its own
+ngplus optimize --preset like-talon --preview    # what Talon does, but with undo
 ngplus optimize --undo-all             # optimizations back, removed apps reinstalled
 ngplus talon --preview                 # run Talon (download and unzip it first); see below
-ngplus restore --talon --preview       # Talon first, then everything else
+ngplus restore --talon --preview       # Talon instead of a preset, then everything else
 ngplus drivers                         # your hardware and the driver pages to open
 ngplus drivers --install --preview     # the NVIDIA app or Intel DSA, with winget
 ngplus health                          # what's new since the last snapshot (read-only)
@@ -154,23 +156,37 @@ The backup can't go on the Windows drive, because a reset wipes it.
 
 [Talon](https://raventechnologiesgroup.com/talon) by Raven Technologies Group is a debloater
 that goes further than NGplus's presets: more preinstalled apps, OneDrive and the new Outlook,
-Windows AI packages, a few services. NGplus can run it for you, unattended and without a
-second admin prompt, from **Debloat & Optimize** (the Talon card) or with **Debloat & optimize**
-in **Restore** ("Also run Talon").
+Windows AI packages, a few services. There are two ways to get what it does:
+
+- **The preset "Like Talon"**: NGplus's own settings and apps, picked after Talon's. Every
+  change can be undone, except for a few apps that are no longer in the Store (marked in the
+  list). It leaves out what can't be undone or what NGplus never does: OneDrive
+  and Edge stay, and Windows Update, Windows Security and bulk service changes are left alone.
+  Widgets stay too, because Windows doesn't let other programs turn them off; you can do that in
+  *Settings > Personalization > Taskbar*.
+- **Talon itself**: choose **Talon** at the top of **Debloat & Optimize**, or tick "Use Talon
+  instead" under **Debloat & optimize** in **Restore**. NGplus runs it unattended and without a
+  second admin prompt.
+
+About Talon itself:
 
 - **You download Talon yourself** from its page and unzip it (into Downloads, onto the Desktop or
   into the backup folder, where NGplus finds it; or pick `Talon.exe`). NGplus never downloads
   it: Talon isn't code-signed and has no published checksums. NGplus checks that the file says
   it's Talon by Raven Technologies Group and shows its version. If Windows Security blocks it,
   NGplus says so; it never adds exceptions to Windows Security.
+- **A new Talon needs no new NGplus.** NGplus reads the steps and their names from the Talon you
+  have, and says when a newer one is out. Steps it doesn't know yet are off until you tick them;
+  the preview lists everything that runs.
 - **NGplus can't undo Talon.** A restore point is made right before it, and Talon doesn't run
   without one. Talon is never part of *Undo all*.
 - **What runs** follows Talon's own presets from its folder: "Standard (No Visual Changes)", or
   "Standard" if you tick Talon's look changes. NGplus always turns off Talon's Windows Update
   step (it delays feature updates by a year and leaves out drivers), its wallpaper, browser and
   program installs, and Group Policy. The Xbox app and Game Bar are kept unless you untick that;
-  Edge is only removed if you tick it. Talon also clears the taskbar pins when it removes OneDrive
-  and Outlook; the preview lists this.
+  Edge is only removed if you tick it. Older Talon versions also clear the taskbar pins; the
+  preview lists this. Talon's telemetry step also stops Windows Security from sending samples to
+  Microsoft and turns off error reporting; the preview says so.
 - In **Restore** Talon runs first, so your apps and settings from the backup come back after
   it and have the last word.
 

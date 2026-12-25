@@ -193,7 +193,7 @@ mod tests {
         assert!(rec.tweaks.contains(&"high_performance".to_string()));
         assert!(
             !rec.tweaks.contains(&"diagtrack_off".to_string()),
-            "custom only"
+            "Like Talon only"
         );
         assert!(
             !rec.tweaks.contains(&"dark_mode".to_string()),
@@ -201,6 +201,14 @@ mod tests {
         );
         assert!(rec.apps.contains(&"Microsoft.Copilot".to_string()));
         assert_eq!(rec, OptimizeChoice::from_profile(&cfg));
+
+        // Like Talon: more of both, and still only what can be undone.
+        let talon = OptimizeChoice::from_preset(Preset::Talon, &cfg);
+        assert!(rec.tweaks.iter().all(|t| talon.tweaks.contains(t)));
+        assert!(talon.tweaks.len() >= rec.tweaks.len() + 10);
+        assert!(talon.tweaks.contains(&"notepad_ai_off".to_string()));
+        assert!(!talon.tweaks.contains(&"taskbar_left".to_string()), "look");
+        assert!(talon.apps.contains(&"MSTeams".to_string()));
     }
 
     #[test]

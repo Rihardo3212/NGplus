@@ -55,7 +55,7 @@ flowchart LR
 3. **After reset**
    - Pick the backup folder (auto-detect `NewGamePlus/` on all drives).
    - Checklist of what to restore + preview of every action.
-   - Steps in order: **create restore point → reinstall apps → restore saves → restore folders → apply settings → debloat & optimize** (preset picker: Light / Recommended / Custom) **→ take health snapshot**.
+   - Steps in order: **create restore point → reinstall apps → restore saves → restore folders → apply settings → debloat & optimize** (preset picker: Light / Recommended / Like Talon / Custom, or Talon instead) **→ take health snapshot**.
    - Run → progress per step → summary with "do manually" list (apps not on winget, driver links) and "reboot needed" notice if any tweak requires it.
    - The Debloat & Optimize step can also be opened on its own from Home, for people who just want that part.
 4. **PC Health**
@@ -282,6 +282,7 @@ The last step of *After reset*, also available on its own from Home. Inspired by
 |---|---|
 | **Light** | Ads, tips and "suggested" apps off; Bing / web results in Start search off; basic telemetry and advertising ID off |
 | **Recommended** | Everything in Light **+** remove preinstalled bloat apps, Copilot and Recall off, Game Mode on, better power plan (desktops only), limit background apps |
+| **Like Talon** | Everything in Recommended **+** what Talon does and NGplus can undo: AI features, offers and tips, activity history, background apps, telemetry service, six more apps. Not widgets (Windows protects that policy), Windows Update, OneDrive, Edge or bulk service changes |
 | **Custom** | Every tweak and every app as its own checkbox, grouped by category |
 
 **Included optimizations** (all reversible)

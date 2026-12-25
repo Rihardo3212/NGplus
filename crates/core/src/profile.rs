@@ -116,7 +116,7 @@ pub struct TweaksConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OptimizeConfig {
-    /// "light", "recommended" or "custom".
+    /// "light", "recommended", "like-talon" or "custom".
     pub preset: String,
     pub add: Vec<String>,
     pub remove: Vec<String>,
@@ -152,7 +152,7 @@ impl Profile {
         }
         if Preset::from_name(&self.optimize.preset).is_none() {
             problems.push(format!(
-                "optimize.preset \"{}\" is not light, recommended or custom",
+                "optimize.preset \"{}\" is not light, recommended, like-talon or custom",
                 self.optimize.preset
             ));
         }

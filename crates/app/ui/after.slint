@@ -196,7 +196,7 @@ component PartView inherits VerticalLayout {
         if root.card.key == "debloat" && root.card.available && root.card.checked: VerticalLayout {
             padding-top: 4px;
             spacing: 6px;
-            HorizontalLayout {
+            if !AfterState.talon-on: HorizontalLayout {
                 alignment: start;
                 Segmented {
                     options: AfterState.presets;
@@ -211,7 +211,7 @@ component PartView inherits VerticalLayout {
                 spacing: 8px;
                 Check {
                     horizontal-stretch: 1;
-                    text: @tr("Also run Talon (outside tool, NGplus can't undo it)");
+                    text: @tr("Use Talon instead (outside tool, NGplus can't undo it)");
                     checked: AfterState.talon-on;
                     enabled: AfterState.talon-found;
                     box-size: 16px;

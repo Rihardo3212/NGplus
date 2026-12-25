@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, IconPaths } from "icons.slint";
-import { ActionBar, BusyLine, Card, CardTitle, Check, Divider, JobBar, JobView, LinkButton, Notice, OptionCard, Page, PageHeader, PreviewBar, PreviewList, PrimaryButton, SecondaryButton, SmallText, Tag } from "components.slint";
+import { ActionBar, BusyLine, Card, CardTitle, Check, Divider, JobBar, JobView, LinkButton, Notice, OptionCard, Page, PageHeader, PreviewBar, PreviewList, PrimaryButton, SecondaryButton, Segmented, SmallText, Tag } from "components.slint";
 import { PreviewSection } from "state.slint";
 
 export struct OptRow {
@@ -42,7 +42,9 @@ export global DebloatState {
     callback undo-all();
     callback run();
     callback finished();
-    // Talon, the optional outside debloater.
+    // 0 = NGplus's own presets, 1 = Talon, the optional outside debloater.
+    in-out property <int> tool;
+    callback set-tool(int);
     in-out property <bool> talon-found;
     // "Talon 2026.9.26.18 · C:\...\Talon.exe", or why it can't be used.
     in-out property <string> talon-status;
@@ -50,11 +52,16 @@ export global DebloatState {
     in-out property <bool> talon-look;
     in-out property <bool> talon-keep-xbox: true;
     in-out property <bool> talon-remove-edge;
+    // "Remove Clippy, ...": steps of this Talon that NGplus doesn't know.
+    in-out property <string> talon-new-steps;
+    in-out property <bool> talon-new-steps-on;
+    // "Talon 2026.12.20.19 is out ...", when the one found is older.
+    in-out property <string> talon-update;
     // true while the preview / job is Talon's.
     in-out property <bool> talon-job;
     callback talon-get();
     callback talon-browse();
-    // 0 = look, 1 = keep Xbox, 2 = remove Edge
+    // 0 = look, 1 = keep Xbox, 2 = remove Edge, 3 = Talon's new steps
     callback talon-option(int);
     callback talon-preview();
 }
@@ -94,17 +101,10 @@ component TalonCard inherits Card {
             Rectangle {
                 horizontal-stretch: 1;
             }
-
-            LinkButton {
-                text: @tr("Get Talon");
-                clicked => {
-                    DebloatState.talon-get();
-                }
-            }
         }
 
         SmallText {
-            text: @tr("A debloater by Raven Technologies Group that goes further than the presets above: more apps, OneDrive, AI features and services. NGplus runs it unattended after a restore point, but can't undo it. Windows Update settings and your wallpaper are never changed.");
+            text: @tr("A debloater by Raven Technologies Group that goes further than NGplus: more apps, OneDrive, AI features and services. It is updated often. NGplus reads what it does from your copy, so for a newer Talon just download it again; NGplus itself can stay as it is.");
         }
 
         if DebloatState.talon-checking: BusyLine {
@@ -114,6 +114,11 @@ component TalonCard inherits Card {
         if !DebloatState.talon-checking: SmallText {
             text: DebloatState.talon-status;
             color: DebloatState.talon-found ? Theme.text : Theme.text-muted;
+        }
+
+        if !DebloatState.talon-checking && DebloatState.talon-update != "": SmallText {
+            text: DebloatState.talon-update;
+            color: Theme.warning;
         }
 
         if DebloatState.talon-found: VerticalLayout {
@@ -151,26 +156,30 @@ component TalonCard inherits Card {
                 text: @tr("Can't be undone. Have another browser ready first.");
                 color: Theme.warning;
             }
+
+            if DebloatState.talon-new-steps != "": Check {
+                text: @tr("Also run this Talon's new steps: {}", DebloatState.talon-new-steps);
+                checked: DebloatState.talon-new-steps-on;
+                toggled => {
+                    DebloatState.talon-option(3);
+                }
+            }
         }
 
         HorizontalLayout {
-            spacing: 18px;
+            spacing: 10px;
             alignment: start;
             SecondaryButton {
-                text: @tr("Preview Talon");
-                enabled: DebloatState.talon-found && !DebloatState.talon-checking;
+                text: @tr("Get Talon");
                 clicked => {
-                    DebloatState.talon-preview();
+                    DebloatState.talon-get();
                 }
             }
 
-            VerticalLayout {
-                alignment: center;
-                LinkButton {
-                    text: @tr("Find Talon.exe…");
-                    clicked => {
-                        DebloatState.talon-browse();
-                    }
+            SecondaryButton {
+                text: @tr("Find Talon.exe…");
+                clicked => {
+                    DebloatState.talon-browse();
                 }
             }
         }
@@ -250,12 +259,31 @@ export component DebloatScreen inherits Page {
         spacing: 20px;
         PageHeader {
             title: @tr("Pick your difficulty");
-            subtitle: @tr("Less of what Windows brings along. Every change is shown first, and nearly all can be undone.");
+            subtitle: DebloatState.tool == 1 ? @tr("Less of what Windows brings along. Every change is shown first, but only the restore point can undo Talon.") : @tr("Less of what Windows brings along. Every change is shown first, and nearly all can be undone.");
             stages: root.stages;
             stage: 0;
         }
 
         HorizontalLayout {
+            spacing: 14px;
+            Segmented {
+                options: [@tr("NGplus's own"), @tr("Talon")];
+                current: DebloatState.tool;
+                chosen(i) => {
+                    DebloatState.set-tool(i);
+                }
+            }
+
+            SmallText {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: DebloatState.tool == 1 ? @tr("An outside tool you download yourself. NGplus can't undo it.") : @tr("Tick what you want. NGplus remembers how it was, so Undo all brings it back.");
+            }
+        }
+
+        if DebloatState.tool == 1: TalonCard { }
+
+        if DebloatState.tool == 0: HorizontalLayout {
             spacing: 12px;
             OptionCard {
                 title: @tr("Light");
@@ -277,27 +305,35 @@ export component DebloatScreen inherits Page {
             }
 
             OptionCard {
-                title: @tr("Custom");
-                text: @tr("Choose every tweak and app yourself. Ticking a box below switches to this.");
+                title: @tr("Like Talon");
+                text: @tr("Recommended, plus AI features, offers, tracking, background apps and more apps.");
                 selected: DebloatState.preset-index == 2;
                 clicked => {
                     DebloatState.set-preset(2);
                 }
             }
+
+            OptionCard {
+                title: @tr("Custom");
+                text: @tr("Choose every tweak and app yourself. Ticking a box below switches to this.");
+                selected: DebloatState.preset-index == 3;
+                clicked => {
+                    DebloatState.set-preset(3);
+                }
+            }
         }
 
-        if DebloatState.loading: BusyLine {
+        if DebloatState.tool == 0 && DebloatState.loading: BusyLine {
             text: @tr("Checking this PC…");
         }
 
-        if DebloatState.error != "": Notice {
+        if DebloatState.tool == 0 && DebloatState.error != "": Notice {
             kind: "error";
             title: DebloatState.error;
         }
 
-        // The settings on the left; the apps, with Talon under them, on the
-        // right. That keeps the two columns about as long as each other.
-        HorizontalLayout {
+        // The settings on the left, the apps on the right.
+        if DebloatState.tool == 0: HorizontalLayout {
             spacing: Theme.card-gap;
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -322,8 +358,6 @@ export component DebloatScreen inherits Page {
                     group: DebloatState.groups[0];
                     index: 0;
                 }
-
-                TalonCard { }
             }
         }
     }
@@ -355,7 +389,18 @@ export component DebloatScreen inherits Page {
 export component DebloatBar inherits VerticalLayout {
     vertical-stretch: 0;
 
-    if DebloatState.stage == 0: ActionBar {
+    if DebloatState.stage == 0 && DebloatState.tool == 1: ActionBar {
+        text: @tr("A restore point is made first. Talon doesn't run without it.");
+        PrimaryButton {
+            text: @tr("Preview Talon");
+            enabled: DebloatState.talon-found && !DebloatState.talon-checking;
+            clicked => {
+                DebloatState.talon-preview();
+            }
+        }
+    }
+
+    if DebloatState.stage == 0 && DebloatState.tool == 0: ActionBar {
         text: @tr("A restore point is made before anything changes.");
         SecondaryButton {
             text: @tr("Undo all");

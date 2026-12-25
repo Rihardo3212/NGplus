@@ -29,7 +29,7 @@ exclude = []
 enable = ["dark_mode", "show_file_extensions"]
 
 [optimize]
-preset = "recommended"     # "light" | "recommended" | "custom"
+preset = "recommended"     # "light" | "recommended" | "like-talon" | "custom"
 add = []                   # extra tweak IDs on top of the preset
 remove = []                # tweak IDs from the preset to skip
 keep_apps = []             # never remove these apps, even if the preset does

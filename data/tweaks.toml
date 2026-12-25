@@ -221,9 +221,9 @@ on = 1
 
 # --- Debloat & Optimize ----------------------------------------------------
 #
-# `preset` makes a tweak part of Debloat & Optimize: "light" and
-# "recommended" are ticked by those presets, "custom" is only offered in
-# Custom. Tweaks without a preset are personal settings carried over by
+# `preset` makes a tweak part of Debloat & Optimize: "light",
+# "recommended" and "talon" ("Like Talon") are ticked by those presets and
+# the ones above them; "custom" is only offered in Custom. Tweaks without a preset are personal settings carried over by
 # Before / After reset.
 #
 # Only policies that work on Home and Pro are used here. Policies that
@@ -332,7 +332,7 @@ on = 0
 id = "recall_off"
 name = "Turn off Recall snapshots"
 description = "Recall stops saving snapshots of your screen (Copilot+ PCs)."
-category = "privacy"
+category = "ai"
 preset = "recommended"
 restart = "reboot"
 min_build = 26100
@@ -363,7 +363,7 @@ id = "background_apps_off"
 name = "No apps in the background"
 description = "Store apps can't run in the background. Some apps then miss notifications until opened."
 category = "performance"
-preset = "custom"
+preset = "talon"
 restart = "none"
 min_build = 15063
 warning = "Mail, Calendar and chat apps may only show new messages when they are open."
@@ -381,9 +381,323 @@ name = "Turn off the telemetry service"
 description = "Stops the Connected User Experiences and Telemetry service (DiagTrack)."
 category = "privacy"
 kind = "service"
-preset = "custom"
+preset = "talon"
 restart = "reboot"
 min_build = 10240
 service = { name = "DiagTrack", start = "disabled" }
 warning = "Some Windows Insider and troubleshooting features need this service."
 verified = "Service name from sc.exe qc DiagTrack; it is not a driver and not needed for Windows Update or Defender."
+
+# --- Like Talon ------------------------------------------------------------
+#
+# What Talon's own presets change on top of Recommended. Left out on
+# purpose: Windows Update and Delivery Optimization, bulk service changes,
+# and policies Windows only follows on Enterprise and Education
+# (DisableConsumerAccountStateContent, DisableSettingsAgent). Also left out:
+# widgets. Windows' UCPD driver refuses the AllowNewsAndInterests policy from
+# other programs, even as admin (build 26300), and the app is protected.
+
+[[tweak]]
+id = "settings_suggestions_off"
+name = "No offers in Settings and Start"
+description = "Turns off recommendations and offers in the Settings app and recommendations for tips, shortcuts and new apps in Start."
+category = "privacy"
+preset = "talon"
+restart = "explorer"
+min_build = 22621
+verified = "Settings > Privacy & security > Recommendations & offers, and Settings > Personalization > Start. Both switches flipped in Settings on build 26300; exactly these values changed."
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338393Enabled"
+on = 0
+off = 1
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-353694Enabled"
+on = 0
+off = 1
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-353696Enabled"
+on = 0
+off = 1
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_IrisRecommendations"
+on = 0
+off = 1
+
+[[tweak]]
+id = "windows_tips_off"
+name = "No tips and suggestions"
+description = "Windows stops showing notifications with tips and suggestions."
+category = "privacy"
+preset = "talon"
+restart = "none"
+min_build = 22621
+verified = "Settings > System > Notifications > Additional settings > Get tips and suggestions when using Windows: flipped on build 26300, this value changed."
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338389Enabled"
+on = 0
+off = 1
+
+[[tweak]]
+id = "app_launch_tracking_off"
+name = "No tracking of app launches"
+description = "Windows stops keeping track of which apps you start."
+category = "privacy"
+preset = "talon"
+restart = "none"
+min_build = 22000
+warning = "Start and Search no longer sort by the apps you use most."
+verified = "Settings > Privacy & security > Recommendations & offers > Improve Start and search results: flipped on build 26300, this value changed. Also in https://learn.microsoft.com/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services"
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_TrackProgs"
+on = 0
+off = 1
+
+[[tweak]]
+id = "typing_data_off"
+name = "No typing and handwriting history"
+description = "Windows stops learning words from what you type and write by hand."
+category = "privacy"
+preset = "talon"
+restart = "none"
+min_build = 22000
+warning = "Typing suggestions no longer learn your own words."
+verified = "Settings > Privacy & security > Inking & typing personalization: flipped on build 26300, exactly these four values changed."
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\InputPersonalization'
+name = "RestrictImplicitInkCollection"
+on = 1
+off = 0
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\InputPersonalization'
+name = "RestrictImplicitTextCollection"
+on = 1
+off = 0
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\InputPersonalization\TrainedDataStore'
+name = "HarvestContacts"
+on = 0
+off = 1
+
+[[tweak.values]]
+hive = "HKCU"
+key = 'Software\Microsoft\Personalization\Settings'
+name = "AcceptedPrivacyPolicy"
+on = 0
+off = 1
+
+[[tweak]]
+id = "activity_history_off"
+name = "No activity history"
+description = "Windows doesn't save or upload what you did on this PC."
+category = "privacy"
+preset = "talon"
+restart = "none"
+min_build = 17134
+verified = "Policies EnableActivityFeed, PublishUserActivities and UploadUserActivities (OSPolicy.admx, class Machine), read on build 26300; also in https://learn.microsoft.com/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services"
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'Software\Policies\Microsoft\Windows\System'
+name = "EnableActivityFeed"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'Software\Policies\Microsoft\Windows\System'
+name = "PublishUserActivities"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'Software\Policies\Microsoft\Windows\System'
+name = "UploadUserActivities"
+on = 0
+
+[[tweak]]
+id = "edge_ads_off"
+name = "No ads and shopping in Edge"
+description = "Edge stops showing its news feed, shopping assistant, rewards and recommendations, and doesn't send your browsing data for personalization."
+category = "privacy"
+preset = "talon"
+restart = "none"
+min_build = 22000
+warning = "Edge then says it is managed by your organization; that is because of these policies."
+verified = "https://learn.microsoft.com/deployedge/microsoft-edge-browser-policies/, one page per value name; 0 turns each one off (Edge 91 and later)"
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "NewTabPageContentEnabled"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "EdgeShoppingAssistantEnabled"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "ShowMicrosoftRewards"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "ShowRecommendationsEnabled"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "SpotlightExperiencesAndRecommendationsEnabled"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "PersonalizationReportingEnabled"
+on = 0
+
+[[tweak]]
+id = "edge_ai_off"
+name = "No Copilot in Edge"
+description = "Removes the Copilot button, sidebar and the chat box on new tabs."
+category = "ai"
+preset = "talon"
+restart = "none"
+min_build = 22000
+warning = "Edge then says it is managed by your organization; that is because of these policies."
+verified = "https://learn.microsoft.com/deployedge/microsoft-edge-browser-policies/hubssidebarenabled, newtabpagebingchatenabled and microsoft365copilotchaticonenabled (0 = off; Edge 139 and later for the last one)"
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "HubsSidebarEnabled"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "NewTabPageBingChatEnabled"
+on = 0
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Edge'
+name = "Microsoft365CopilotChatIconEnabled"
+on = 0
+
+[[tweak]]
+id = "click_to_do_off"
+name = "No Click to Do"
+description = "Click to Do stops reading the screen to suggest actions (Copilot+ PCs)."
+category = "ai"
+preset = "talon"
+restart = "reboot"
+min_build = 26100
+verified = "https://learn.microsoft.com/windows/client-management/mdm/policy-csp-windowsai#disableclicktodo (device policy, Pro); also in WindowsCopilot.admx on build 26300"
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableClickToDo"
+on = 1
+
+[[tweak]]
+id = "paint_ai_off"
+name = "No AI in Paint"
+description = "Turns off Cocreator, generative fill and Image Creator in Paint."
+category = "ai"
+preset = "talon"
+restart = "none"
+min_build = 22621
+verified = "https://learn.microsoft.com/windows/client-management/mdm/policy-csp-windowsai#disablecocreator, #disablegenerativefill and #disableimagecreator (device policies, Pro); also in WindowsCopilot.admx on build 26300"
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'Software\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableCocreator"
+on = 1
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'Software\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableGenerativeFill"
+on = 1
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'Software\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableImageCreator"
+on = 1
+
+[[tweak]]
+id = "notepad_ai_off"
+name = "No AI in Notepad"
+description = "Turns off the writing and summary buttons in Notepad."
+category = "ai"
+preset = "talon"
+restart = "none"
+min_build = 22621
+verified = "https://learn.microsoft.com/windows/client-management/manage-notepad (DisableAIFeatures, Windows 11 22H2 and Notepad 11.2503.16.0 or later)"
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'SOFTWARE\Policies\WindowsNotepad'
+name = "DisableAIFeatures"
+on = 1
+
+[[tweak]]
+id = "ai_service_manual"
+name = "AI service only when needed"
+description = "The Windows AI service no longer starts with Windows, only when an app asks for it."
+category = "ai"
+kind = "service"
+preset = "talon"
+restart = "reboot"
+min_build = 26100
+service = { name = "WSAIFabricSvc", start = "manual" }
+verified = "Service name and start type (automatic) from sc.exe qc WSAIFabricSvc on build 26300. It isn't a driver, and nothing is switched off."
+
+[[tweak]]
+id = "game_recording_off"
+name = "No game recording"
+description = "Game Bar stops recording in the background, so games keep all of the graphics card."
+category = "performance"
+preset = "talon"
+restart = "reboot"
+min_build = 14393
+warning = "You can't record or clip games with Game Bar. Tools such as OBS, NVIDIA or AMD recording still work."
+verified = "https://learn.microsoft.com/windows/client-management/mdm/policy-csp-applicationmanagement#allowgamedvr (device policy); also in GameDVR.admx on build 26300"
+
+[[tweak.values]]
+hive = "HKLM"
+key = 'Software\Policies\Microsoft\Windows\GameDVR'
+name = "AllowGameDVR"
+on = 0

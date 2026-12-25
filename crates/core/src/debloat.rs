@@ -776,7 +776,10 @@ apps = ["Microsoft.WindowsStore"]
         assert!(c.for_preset(Preset::Light, &[]).is_empty());
         let rec = c.for_preset(Preset::Recommended, &[]);
         assert!(rec.contains(&"Microsoft.BingNews".to_string()));
-        assert!(!rec.contains(&"MSTeams".to_string()), "custom only");
+        assert!(!rec.contains(&"MSTeams".to_string()), "Like Talon only");
+        let talon = c.for_preset(Preset::Talon, &[]);
+        assert!(talon.contains(&"MSTeams".to_string()));
+        assert!(rec.iter().all(|a| talon.contains(a)));
         let kept = c.for_preset(Preset::Recommended, &["microsoft.bing*".into()]);
         assert!(!kept.iter().any(|i| i.starts_with("Microsoft.Bing")));
         assert!(kept.contains(&"Clipchamp.Clipchamp".to_string()));

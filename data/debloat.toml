@@ -1,8 +1,8 @@
 # Preinstalled apps Debloat & Optimize can remove (PLAN.md 5.5).
 #
 # `id` is the Appx package name (Get-AppxPackage -Name). `preset` is
-# "recommended" (removed by the Recommended preset) or "custom" (only offered
-# in Custom). Light never removes apps.
+# "recommended" (removed by the Recommended preset), "talon" (removed by Like
+# Talon) or "custom" (only offered in Custom). Light never removes apps.
 #
 # Removing an app removes it for the current user (Remove-AppxPackage) and
 # the provisioned copy (Remove-AppxProvisionedPackage -Online, admin), so new
@@ -99,7 +99,7 @@ store_id = "9WZDNCRFJ4Q7"
 # Pinned to Start as a promoted app on fresh installs; installed once clicked.
 id = "5319275A.WhatsAppDesktop"
 name = "WhatsApp"
-preset = "custom"
+preset = "talon"
 store_id = "9NKSQGP7F2NH"
 
 [[app]]
@@ -111,7 +111,7 @@ preset = "recommended"
 [[app]]
 id = "MSTeams"
 name = "Microsoft Teams (personal)"
-preset = "custom"
+preset = "talon"
 store_id = "XP8BT8DW290MPQ"
 winget = ["Microsoft.Teams"]
 
@@ -126,25 +126,25 @@ winget = ["Microsoft.Outlook"]
 [[app]]
 id = "Microsoft.MicrosoftStickyNotes"
 name = "Sticky Notes"
-preset = "custom"
+preset = "talon"
 store_id = "9NBLGGH4QGHW"
 
 [[app]]
 id = "Microsoft.WindowsSoundRecorder"
 name = "Sound Recorder"
-preset = "custom"
+preset = "talon"
 store_id = "9WZDNCRFHWKN"
 
 [[app]]
 id = "Microsoft.WindowsAlarms"
 name = "Clock"
-preset = "custom"
+preset = "talon"
 store_id = "9WZDNCRFJ3PR"
 
 [[app]]
 id = "MicrosoftCorporationII.QuickAssist"
 name = "Quick Assist"
-preset = "custom"
+preset = "talon"
 store_id = "9P7BP5VNWKX5"
 
 # Never removed, not even in Custom or through a profile. `*` matches

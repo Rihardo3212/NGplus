@@ -77,7 +77,7 @@ struct After {
     retry: Vec<String>,
     /// `Talon.exe`, once found and checked.
     talon: Option<PathBuf>,
-    /// "Also run Talon" (never ticked by itself).
+    /// "Use Talon instead" (never ticked by itself).
     talon_on: bool,
 }
 
@@ -111,7 +111,7 @@ fn with<R>(f: impl FnOnce(&mut After) -> R) -> R {
 
 pub fn init(ui: &AppWindow) {
     let state = ui.global::<AfterState>();
-    state.set_presets(strings(["Light", "Recommended", "Custom"]));
+    state.set_presets(strings(["Light", "Recommended", "Like Talon", "Custom"]));
 
     let weak = ui.as_weak();
     state.on_retry(move || {
@@ -206,6 +206,7 @@ pub fn init(ui: &AppWindow) {
         if let Some(ui) = weak.upgrade() {
             with(|s| s.talon_on = !s.talon_on && s.talon.is_some());
             ui.global::<AfterState>().set_talon_on(with(|s| s.talon_on));
+            render(&ui);
             render(&ui);
         }
     });
@@ -528,7 +529,7 @@ fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, backup: Op
         let status = match result {
             Some(Ok(t)) => {
                 let text = format!(
-                    "{} in {}. It runs first, so the apps and settings from your backup have the last word. Its options are on the Debloat & Optimize page.",
+                    "{} in {}. It takes the place of NGplus's own preset and runs first, so the apps and settings from your backup have the last word. Its options are on the Debloat & Optimize page.",
                     t.describe(),
                     t.dir().display()
                 );
@@ -732,11 +733,12 @@ fn settings_card(c: &mut crate::CategoryCard, s: &After) {
     c.note = "Only the ones not on yet are changed. Each one can be undone.".into();
 }
 
-/// Preset picker position (Light, Recommended, Custom) to a preset.
+/// Preset picker position (Light, Recommended, Like Talon, Custom) to a preset.
 pub fn preset_at(index: i32) -> Preset {
     match index {
         0 => Preset::Light,
-        2 => Preset::Custom,
+        2 => Preset::Talon,
+        3 => Preset::Custom,
         _ => Preset::Recommended,
     }
 }
@@ -745,11 +747,18 @@ pub fn preset_index(preset: Preset) -> i32 {
     match preset {
         Preset::Light => 0,
         Preset::Recommended => 1,
-        Preset::Custom => 2,
+        Preset::Talon => 2,
+        Preset::Custom => 3,
     }
 }
 
 fn debloat_card(c: &mut crate::CategoryCard, s: &After, preset: Preset) {
+    if s.talon_on {
+        c.count = "Talon".into();
+        c.note = "Talon does this part. A restore point is made first; that is the only way back."
+            .into();
+        return;
+    }
     let choice = OptimizeChoice::from_preset(preset, &s.profile.optimize);
     c.count = plural(choice.tweaks.len() + choice.apps.len(), "change").into();
     c.note = format!(
