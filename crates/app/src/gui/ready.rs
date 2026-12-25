@@ -23,7 +23,9 @@ struct Ready {
     /// What the backup made in this session couldn't copy.
     problems: Vec<String>,
     iso: Option<PathBuf>,
-    mounted: Option<MountedIso>,
+    /// Goes up when the ISO or the backup changes, so a mount or preview that
+    /// was started for the one before is dropped when it is done.
+    round: u64,
     usb: Option<InstallUsb>,
     /// The previewed USB step, waiting for Confirm.
     usb_step: Option<Box<dyn Step + Send>>,
@@ -183,14 +185,20 @@ fn answer_preview(ui: &AppWindow, remove: bool) {
     state.set_answer_error(false);
     state.set_answer_message(SharedString::new());
     let copy_to = copy_target();
+    let round = with(|s| s.round);
     if remove {
         // Looks on the backup drive, which can be slow to wake up.
         state.set_iso_busy(true);
         let weak = ui.as_weak();
+        let backup = with(|s| s.backup.clone());
         std::thread::spawn(move || {
             let mut step = RemoveIsoSetupStep::new(copy_to);
             let result = step.preview().map(|p| (p, Box::new(step) as _));
             let _ = weak.upgrade_in_event_loop(move |ui| {
+                // Not tied to the ISO: a search may find one meanwhile.
+                if with(|s| s.backup != backup) {
+                    return;
+                }
                 ui.global::<ReadyState>().set_iso_busy(false);
                 show_answer_preview(&ui, result);
             });
@@ -214,16 +222,15 @@ fn answer_preview(ui: &AppWindow, remove: bool) {
             return;
         }
     };
-    let (iso, mounted) = with(|s| (s.iso.clone(), s.mounted.clone()));
-    let Some(iso) = iso else { return };
+    let Some(iso) = with(|s| s.iso.clone()) else {
+        return;
+    };
     state.set_iso_busy(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let mounted = match mounted {
-            Some(m) => Ok(m),
-            None => reset_guide::mount_iso(&iso),
-        };
-        let result = mounted.and_then(|m| {
+        // Looks where it is mounted every time: it may have been ejected, and
+        // its letter given to another drive.
+        let result = reset_guide::mount_iso(&iso).and_then(|m| {
             if m.build.is_some_and(|b| b < 22000) {
                 return Err(ngplus_core::error::Error::msg(
                     "This ISO is an older Windows. Download Windows 11 instead.",
@@ -235,17 +242,23 @@ fn answer_preview(ui: &AppWindow, remove: bool) {
             Ok((m, preview, step))
         });
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            if with(|s| s.round) != round {
+                return;
+            }
             let state = ui.global::<ReadyState>();
             state.set_iso_busy(false);
             let result = result.map(|(m, preview, step)| {
                 state.set_iso_mounted(true);
-                state.set_iso_detail(format!("{} · mounted as {}", m.describe(), m.drive).into());
-                with(|s| s.mounted = Some(m));
+                state.set_iso_detail(mounted_detail(&m).into());
                 (preview, Box::new(step) as Box<dyn Step + Send>)
             });
             show_answer_preview(&ui, result);
         });
     });
+}
+
+fn mounted_detail(m: &MountedIso) -> String {
+    format!("{} · mounted as {}", m.describe(), m.drive)
 }
 
 fn show_answer_preview(
@@ -535,12 +548,9 @@ fn fill_summary(ui: &AppWindow, backup: &BackupDir) {
 fn start_over(ui: &AppWindow, backup: BackupDir) {
     let state = ui.global::<ReadyState>();
     state.set_iso_error(SharedString::new());
-    state.set_iso_busy(false);
     state.set_disk("Finding the Windows drive…".into());
     with(|s| {
         s.backup = Some(backup.clone());
-        s.iso = None;
-        s.mounted = None;
     });
     set_iso(ui, None);
     state.set_usb_stage(0);
@@ -618,6 +628,14 @@ fn find_isos(ui: &AppWindow, backup: BackupDir) {
 
 fn set_iso(ui: &AppWindow, iso: Option<IsoFile>) {
     let state = ui.global::<ReadyState>();
+    // Whatever was being mounted or previewed was for the ISO before.
+    with(|s| s.round += 1);
+    state.set_iso_busy(false);
+    if state.get_answer_stage() == 1 && !state.get_answer_removing() {
+        with(|s| s.answer_step = None);
+        state.set_answer_stage(0);
+        state.set_answer_preview(strings(Vec::<String>::new()));
+    }
     state.set_iso_mounted(false);
     state.set_iso_error(SharedString::new());
     match iso {
@@ -629,37 +647,28 @@ fn set_iso(ui: &AppWindow, iso: Option<IsoFile>) {
                 " · the name doesn't say Windows; it's checked before setup starts"
             };
             state.set_iso_detail(format!("{}{hint}", format_bytes(iso.size)).into());
-            with(|s| {
-                s.iso = Some(iso.path);
-                s.mounted = None;
-            });
+            with(|s| s.iso = Some(iso.path));
         }
         None => {
             state.set_iso_path(SharedString::new());
             state.set_iso_detail(SharedString::new());
-            with(|s| {
-                s.iso = None;
-                s.mounted = None;
-            });
+            with(|s| s.iso = None);
         }
     }
 }
 
-/// First click: mounts the ISO (read-only), checks it is Windows 11 setup,
-/// then starts setup. Later clicks start setup again.
+/// Mounts the ISO (read-only) unless it already is, checks it is Windows 11
+/// setup, then starts setup.
 fn mount_or_start(ui: &AppWindow) {
     let state = ui.global::<ReadyState>();
-    let (iso, mounted) = with(|s| (s.iso.clone(), s.mounted.clone()));
+    let (iso, round) = with(|s| (s.iso.clone(), s.round));
     let Some(iso) = iso else { return };
     state.set_iso_busy(true);
     state.set_iso_error(SharedString::new());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let result = (|| {
-            let mounted = match mounted {
-                Some(m) => m,
-                None => reset_guide::mount_iso(&iso)?,
-            };
+            let mounted = reset_guide::mount_iso(&iso)?;
             tracing::info!(iso = %iso.display(), drive = mounted.drive, setup = mounted.version, build = ?mounted.build, "ISO mounted");
             if mounted.build.is_some_and(|b| b < 22000) {
                 return Ok((mounted, false));
@@ -669,20 +678,20 @@ fn mount_or_start(ui: &AppWindow) {
             Ok::<_, ngplus_core::error::Error>((mounted, true))
         })();
         let _ = weak.upgrade_in_event_loop(move |ui| {
+            if with(|s| s.round) != round {
+                return;
+            }
             let state = ui.global::<ReadyState>();
             state.set_iso_busy(false);
             match result {
                 Ok((mounted, started)) => {
                     state.set_iso_mounted(true);
-                    state.set_iso_detail(
-                        format!("{} · mounted as {}", mounted.describe(), mounted.drive).into(),
-                    );
+                    state.set_iso_detail(mounted_detail(&mounted).into());
                     if !started {
                         state.set_iso_error(
                             "This ISO is an older Windows. Download Windows 11 instead.".into(),
                         );
                     }
-                    with(|s| s.mounted = Some(mounted));
                 }
                 Err(e) => {
                     tracing::warn!(%e, "ISO");

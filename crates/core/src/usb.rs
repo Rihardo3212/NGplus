@@ -24,7 +24,9 @@ pub const ANSWER_TEMPLATE: &str = include_str!("../../../data/autounattend.xml")
 const ACCOUNT_SLOT: &str = "{{ACCOUNT}}";
 /// Longest local account name Windows allows.
 const MAX_ACCOUNT_LEN: usize = 20;
-/// Names Windows keeps for itself (built-in accounts and groups).
+/// Names Windows keeps for itself (built-in accounts and groups). Tried one
+/// by one on build 26300: Windows refuses to make an account with them, which
+/// would stop setup.
 const RESERVED_NAMES: &[&str] = &[
     "administrator",
     "administrators",
@@ -37,6 +39,26 @@ const RESERVED_NAMES: &[&str] = &[
     "wdagutilityaccount",
     "system",
     "everyone",
+    "none",
+    "network",
+    "service",
+    "interactive",
+    "batch",
+    "anonymous logon",
+    "network service",
+    "local service",
+    "local",
+    "self",
+    "builtin",
+    "creator owner",
+    "authenticated users",
+    "power users",
+    "backup operators",
+    "remote desktop users",
+    "event log readers",
+    "device owners",
+    "replicator",
+    "iis_iusrs",
 ];
 /// Found in every answer file NGplus writes.
 pub const MARKER: &str = "Made by NGplus";
@@ -113,7 +135,8 @@ impl InstallUsb {
 /// What NGplus finds on a setup stick.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsbState {
-    /// `Autounattend.xml` is NGplus's.
+    /// `Autounattend.xml` is NGplus's, so setup will use it (even when the
+    /// copy of NGplus is gone).
     pub prepared: bool,
     /// An `Autounattend.xml` from someone else is at the root.
     pub other_answer_file: bool,
@@ -126,7 +149,7 @@ impl UsbState {
         let answer = root.join(ANSWER_NAME);
         let ours = std::fs::read_to_string(&answer).map(|t| is_marked(&t)).ok();
         UsbState {
-            prepared: ours == Some(true) && root.join(SETUP_DIR).join("ngplus.exe").is_file(),
+            prepared: ours == Some(true),
             other_answer_file: answer.is_file() && ours != Some(true),
             kept_answer_file: kept_on(root).is_file(),
         }
@@ -142,12 +165,24 @@ pub fn is_windows_setup(root: &Path) -> bool {
 }
 
 /// Setup sticks among `drives` (never the Windows drive or network drives).
+/// USB drives come first: a folder with setup files on an internal drive also
+/// counts, but is rarely what is meant.
 pub fn find_install_usbs(drives: &[Drive]) -> Vec<InstallUsb> {
-    drives
-        .iter()
+    find_install_usbs_with(drives, |d| PathBuf::from(format!("{}\\", d.letter)))
+}
+
+fn find_install_usbs_with(
+    drives: &[Drive],
+    root_of: impl Fn(&Drive) -> PathBuf,
+) -> Vec<InstallUsb> {
+    let mut candidates: Vec<&Drive> = drives.iter().collect();
+    // Stable: keeps drive-letter order within each group.
+    candidates.sort_by_key(|d| d.kind != DriveKind::Removable);
+    candidates
+        .into_iter()
         .filter(|d| !d.is_windows && matches!(d.kind, DriveKind::Removable | DriveKind::Local))
         .filter_map(|d| {
-            let root = PathBuf::from(format!("{}\\", d.letter));
+            let root = root_of(d);
             is_windows_setup(&root).then(|| InstallUsb {
                 letter: d.letter.clone(),
                 label: d.label.clone(),
@@ -165,7 +200,8 @@ pub fn check_account_name(name: &str) -> std::result::Result<String, String> {
     if name.is_empty() {
         return Err("Type a name for the Windows account.".into());
     }
-    if name.chars().count() > MAX_ACCOUNT_LEN {
+    // Windows counts UTF-16 units: an emoji is two.
+    if name.encode_utf16().count() > MAX_ACCOUNT_LEN {
         return Err(format!(
             "The account name can be at most {MAX_ACCOUNT_LEN} characters."
         ));
@@ -229,6 +265,67 @@ fn io<'a>(action: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -
     move |e| Error::io(action, path, e)
 }
 
+/// Copies NGplus and `readme` into `dir`, where the answer file's specialize
+/// command looks for it. The copy only gets its name once it is complete, so
+/// a full or unplugged drive never leaves half an exe for setup to copy.
+pub(crate) fn copy_exe(exe: &Path, dir: &Path, readme: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).map_err(io("create", dir))?;
+    let target = dir.join("ngplus.exe");
+    // Running from that very copy: nothing to do.
+    let same = matches!(
+        (std::fs::canonicalize(exe), std::fs::canonicalize(&target)),
+        (Ok(a), Ok(b)) if a == b
+    );
+    if !same {
+        let temp = dir.join("ngplus.exe.ngplus-tmp");
+        let copied = std::fs::copy(exe, &temp).and_then(|_| std::fs::rename(&temp, &target));
+        if let Err(e) = copied {
+            let _ = std::fs::remove_file(&temp);
+            return Err(Error::io("copy to", &target, e));
+        }
+    }
+    crate::error::write_string(dir.join("README.txt"), readme)?;
+    Ok(target)
+}
+
+/// Writes the answer file `name` into `dir`. One from someone else
+/// (`other`) is renamed to `kept` first, and gets its name back when the
+/// new one can't be written.
+pub(crate) fn place_answer(
+    dir: &Path,
+    name: &str,
+    other: bool,
+    kept: &str,
+    text: &str,
+) -> Result<()> {
+    let answer = dir.join(name);
+    let kept = dir.join(kept);
+    if other {
+        std::fs::rename(&answer, &kept).map_err(io("rename", &answer))?;
+    }
+    crate::error::write_string(&answer, text).inspect_err(|_| {
+        if other {
+            let _ = std::fs::rename(&kept, &answer);
+        }
+    })
+}
+
+/// Why the answer file can't be used with the Windows in `root`, if it
+/// can't: it is written for Intel and AMD PCs, and setup skips the parts for
+/// another processor without a word.
+pub(crate) fn wrong_processor(root: &Path) -> Option<String> {
+    let arch = ["install.wim", "install.esd", "install.swm"]
+        .iter()
+        .find_map(|f| crate::wim::image_arch(&root.join("sources").join(f)))?;
+    (arch != crate::wim::ARCH_AMD64).then(|| {
+        format!(
+            "{} is Windows for ARM or 32-bit PCs. Skipping the Microsoft account only works \
+             with Windows for Intel and AMD PCs (x64).",
+            root.display()
+        )
+    })
+}
+
 /// Adds the answer file and NGplus to a setup stick.
 pub struct PrepareUsbStep {
     root: PathBuf,
@@ -255,6 +352,9 @@ impl PrepareUsbStep {
                  Make one with Microsoft's Media Creation Tool first.",
                 self.root.display()
             )));
+        }
+        if let Some(why) = wrong_processor(&self.root) {
+            return Err(Error::Message(why));
         }
         if !self.exe.is_file() {
             return Err(Error::Message(format!(
@@ -326,26 +426,22 @@ impl Step for PrepareUsbStep {
 
     fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
         let state = self.check()?;
-        let answer = self.root.join(ANSWER_NAME);
-        if state.other_answer_file {
-            let kept = self.root.join(KEPT_NAME);
-            std::fs::rename(&answer, &kept).map_err(io("rename", &answer))?;
-            ctx.log(format!(
-                "renamed {} to {}",
-                answer.display(),
-                kept.display()
-            ));
-        }
-        let dir = self.root.join(SETUP_DIR);
-        std::fs::create_dir_all(&dir).map_err(io("create", &dir))?;
         ctx.progress(0.2, "Copying NGplus…");
-        let target = dir.join("ngplus.exe");
-        std::fs::copy(&self.exe, &target).map_err(io("copy to", &target))?;
+        let target = copy_exe(&self.exe, &self.root.join(SETUP_DIR), README)?;
         ctx.log(format!("copied NGplus to {}", target.display()));
-        let readme = dir.join("README.txt");
-        std::fs::write(&readme, README).map_err(io("write", &readme))?;
+        // Last, so a stick that is full or pulled out stays as it was.
         ctx.progress(0.9, "Writing the answer file…");
-        std::fs::write(&answer, answer_file(&self.account)).map_err(io("write", &answer))?;
+        let answer = self.root.join(ANSWER_NAME);
+        place_answer(
+            &self.root,
+            ANSWER_NAME,
+            state.other_answer_file,
+            KEPT_NAME,
+            &answer_file(&self.account),
+        )?;
+        if state.other_answer_file {
+            ctx.log(format!("renamed the earlier answer file to {KEPT_NAME}"));
+        }
         ctx.log(format!(
             "wrote {} (local account \"{}\")",
             answer.display(),
@@ -569,6 +665,90 @@ mod tests {
         assert!(text.contains(r#"/d "cmd.exe /c start \"\" "#));
     }
 
+    /// The command with this `<Order>` in a pass, as setup runs it.
+    fn command(text: &str, tag: &str, order: &str) -> String {
+        let doc = roxmltree::Document::parse(text).unwrap();
+        let value = |n: roxmltree::Node, name: &str| {
+            n.children()
+                .find(|c| c.has_tag_name(name))
+                .and_then(|c| c.text())
+                .map(str::to_string)
+        };
+        doc.descendants()
+            .filter(|n| n.has_tag_name(tag))
+            .find(|n| value(*n, "Order").as_deref() == Some(order))
+            .and_then(|n| value(n, "Path").or_else(|| value(n, "CommandLine")))
+            .unwrap()
+    }
+
+    /// Runs a "cmd.exe ..." line from the answer file with one environment
+    /// variable changed.
+    fn run_cmd(line: &str, var: &str, value: &Path) -> std::process::Output {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd.exe")
+            .raw_arg(line.strip_prefix("cmd.exe ").unwrap())
+            .env(var, value)
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn opens_ngplus_for_account_names_that_mean_something_to_cmd() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Alex", "Tom & Jerry", "A^B", "Hi!", "a (b) 'c'"] {
+            let home = dir.path().join(check_account_name(name).unwrap());
+            std::fs::create_dir_all(home.join("Desktop")).unwrap();
+            std::fs::write(home.join("Desktop").join("NGplus.exe"), "exe").unwrap();
+            // Says what would go into the registry instead of doing it.
+            let line = command(&answer_file(name), "SynchronousCommand", "3");
+            assert!(line.contains(" reg add "));
+            let out = run_cmd(&line.replace(" reg add ", " echo "), "USERPROFILE", &home);
+            let said = String::from_utf8_lossy(&out.stdout).into_owned();
+            let exe = home.join("Desktop").join("NGplus.exe");
+            assert!(
+                said.contains(&format!(
+                    r#"/d "cmd.exe /c start \"\" \"{}\" --open after-reset" /f"#,
+                    exe.display()
+                )),
+                "{name}: {said}"
+            );
+        }
+    }
+
+    #[test]
+    fn setup_takes_the_newest_copy_of_ngplus() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = command(&answer_file("Alex"), "RunSynchronousCommand", "1");
+        // The longest command setup accepts there.
+        assert!(line.len() <= 259, "{}", line.len());
+        // Folders stand in for the drives.
+        let line = line.replace(r"%d:\", &format!(r"{}\%d\", dir.path().display()));
+        let age = |days: u64| {
+            std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 3600)
+        };
+        let put = |drive: &str, text: &str, days: u64| {
+            let setup = dir.path().join(drive).join(SETUP_DIR);
+            std::fs::create_dir_all(&setup).unwrap();
+            let exe = setup.join("ngplus.exe");
+            std::fs::write(&exe, text).unwrap();
+            let file = std::fs::File::options().write(true).open(&exe).unwrap();
+            file.set_modified(age(days)).unwrap();
+        };
+        let data = dir.path().join("ProgramData");
+        let copy = data.join(SETUP_DIR).join("NGplus.exe");
+
+        // No copy anywhere: nothing is made, and setup sees no error.
+        assert!(run_cmd(&line, "ProgramData", &data).status.success());
+        assert!(!copy.exists());
+        for (e, f, expected) in [(1, 9, "stick"), (9, 1, "backup")] {
+            put("E", "stick", e);
+            put("F", "backup", f);
+            assert!(run_cmd(&line, "ProgramData", &data).status.success());
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), expected);
+            std::fs::remove_dir_all(&data).unwrap();
+        }
+    }
+
     #[test]
     fn account_names_follow_windows_rules() {
         assert_eq!(check_account_name("  Alex ").unwrap(), "Alex");
@@ -594,6 +774,10 @@ mod tests {
             "Administrator",
             "user",
             "Guest",
+            "Network",
+            "Power Users",
+            // 11 characters, but Windows counts 22.
+            "😀😀😀😀😀😀😀😀😀😀😀",
         ] {
             assert!(check_account_name(bad).is_err(), "{bad:?}");
         }
@@ -604,6 +788,77 @@ mod tests {
         let (_d, root, _exe) = stick();
         assert!(is_windows_setup(&root));
         assert!(!is_windows_setup(root.join("sources").as_path()));
+    }
+
+    #[test]
+    fn usb_drives_come_before_internal_ones() {
+        let (_d, root, _exe) = stick();
+        let drive = |letter: &str, kind| Drive {
+            letter: letter.into(),
+            label: String::new(),
+            kind,
+            size: 1,
+            free: 1,
+            file_system: "NTFS".into(),
+            is_windows: letter == "C:",
+        };
+        let drives = [
+            drive("C:", DriveKind::Local),
+            drive("D:", DriveKind::Local),
+            drive("E:", DriveKind::Removable),
+            drive("F:", DriveKind::Network),
+        ];
+        let found = find_install_usbs_with(&drives, |_| root.clone());
+        let letters: Vec<&str> = found.iter().map(|u| u.letter.as_str()).collect();
+        assert_eq!(letters, ["E:", "D:"]);
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_the_stick_as_it_was() {
+        let (_d, root, exe) = stick();
+        std::fs::write(root.join(ANSWER_NAME), "mine").unwrap();
+        // A file where the folder should go makes the copy fail.
+        std::fs::write(root.join(SETUP_DIR), "in the way").unwrap();
+        let mut step = PrepareUsbStep::new(&root, &exe, "Alex");
+        step.preview().unwrap();
+        ctx_run(&mut step).unwrap_err();
+        assert_eq!(
+            std::fs::read_to_string(root.join(ANSWER_NAME)).unwrap(),
+            "mine"
+        );
+        assert!(!root.join(KEPT_NAME).exists());
+    }
+
+    #[test]
+    fn works_when_started_from_the_stick_itself() {
+        let (_d, root, exe) = stick();
+        run(&mut PrepareUsbStep::new(&root, &exe, "Alex"));
+        let own = root.join(SETUP_DIR).join("ngplus.exe");
+        run(&mut PrepareUsbStep::new(&root, &own, "Sam"));
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "exe");
+        assert!(
+            std::fs::read_to_string(root.join(ANSWER_NAME))
+                .unwrap()
+                .contains("<Name>Sam</Name>")
+        );
+        // The answer file alone is still NGplus's, so it can be removed.
+        std::fs::remove_file(&own).unwrap();
+        assert!(UsbState::read(&root).prepared);
+    }
+
+    #[test]
+    fn refuses_windows_for_another_processor() {
+        let (_d, root, exe) = stick();
+        std::fs::remove_file(root.join("sources").join("install.esd")).unwrap();
+        let wim = root.join("sources").join("install.wim");
+        std::fs::write(&wim, crate::wim::fake_for_arch(12)).unwrap();
+        let err = PrepareUsbStep::new(&root, &exe, "Alex")
+            .preview()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("ARM"), "{err}");
+        std::fs::write(&wim, crate::wim::fake_for_arch(9)).unwrap();
+        PrepareUsbStep::new(&root, &exe, "Alex").preview().unwrap();
     }
 
     #[test]

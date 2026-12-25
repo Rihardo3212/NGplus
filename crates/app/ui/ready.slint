@@ -216,6 +216,7 @@ component IsoWay inherits HorizontalLayout {
             alignment: start;
             LinkButton {
                 text: ReadyState.iso-path == "" ? @tr("Choose an ISO…") : @tr("Choose another ISO…");
+                enabled: !ReadyState.iso-busy;
                 clicked => {
                     ReadyState.browse-iso();
                 }
@@ -402,7 +403,8 @@ component UsbWay inherits HorizontalLayout {
                 }
             }
         }
-        if ReadyState.usb-drive != "" && !ReadyState.usb-removing: AccountName {
+        // Not part of taking the files off again.
+        if ReadyState.usb-drive != "" && !(ReadyState.usb-removing && ReadyState.usb-stage != 0): AccountName {
             enabled: ReadyState.usb-stage == 0;
         }
         if ReadyState.usb-stage == 1: Lines {

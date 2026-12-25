@@ -7,6 +7,34 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-25
+
+Found by reviewing the USB stick and ISO setup code.
+
+### Fixed
+- NGplus opens by itself after the reset for account names with `&` or `^` too,
+  such as "Tom & Jerry".
+- Account names that Windows refuses, such as "Network" or "Local", are caught
+  before the reset. Setup would have stopped on them.
+- When both the USB stick and the backup drive have a copy of NGplus, the new
+  Windows gets the newest one. It could get an old one from an earlier reset.
+- Choosing another ISO while one is being mounted or previewed no longer starts
+  setup from the first one, and an ISO that was ejected is mounted again.
+- If the USB stick is full or pulled out while it is prepared, your own answer file
+  keeps its name and no half copy of NGplus is left on it.
+- A prepared stick whose copy of NGplus is gone can be cleaned up again, and
+  preparing works when NGplus itself runs from the stick.
+- The account name is shown again after taking the files off a stick.
+- `ngplus iso-setup` finds the mounted ISO by itself again.
+
+### Added
+- The ISO preview says to pause BitLocker first when it is on for the Windows drive,
+  and how. Windows setup refuses to install there until it is paused.
+- The ISO preview says when NGplus can't be put on the new desktop because the
+  backup drive is locked with BitLocker.
+- Windows for ARM PCs is refused for skipping the Microsoft account, which would
+  have had no effect there.
+
 ## [0.21.2] - 2026-12-25
 
 Found by a full reset in a virtual machine (update, back up, reinstall, restore).
@@ -827,7 +855,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.21.2...HEAD
+[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.21.3...HEAD
+[0.21.3]: https://github.com/Rihardo3212/NGplus/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/Rihardo3212/NGplus/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/Rihardo3212/NGplus/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/Rihardo3212/NGplus/compare/v0.20.0...v0.21.0

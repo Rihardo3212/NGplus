@@ -815,7 +815,7 @@ fn setup_media_root(from: Option<String>) -> anyhow::Result<PathBuf> {
     if let Some(from) = from {
         return Ok(drive_root(&from));
     }
-    let drives = ngplus_core::system::list_drives()?;
+    let drives = ngplus_core::system::list_drives_and_discs()?;
     let found: Vec<_> = iso_setup::find_setup_media(&drives)
         .into_iter()
         .filter(|m| m.disc)

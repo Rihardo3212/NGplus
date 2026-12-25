@@ -182,6 +182,19 @@ fn prepare_usb_buttons_call_back() {
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
     press(&ui, "Confirm the USB change");
     assert_eq!(*calls.borrow(), ["prepare", "confirm"]);
+
+    // After taking the files off, the name is there to prepare it again.
+    let has_name = || {
+        ElementHandle::find_by_accessible_label(&ui, "Windows account name")
+            .next()
+            .is_some()
+    };
+    ready.set_usb_removing(true);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    assert!(!has_name());
+    ready.set_usb_stage(0);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    assert!(has_name());
 }
 
 #[test]

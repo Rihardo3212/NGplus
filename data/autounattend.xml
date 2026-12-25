@@ -31,8 +31,10 @@
   first sign-in it waits at the sign-in screen until it gives up and starts
   over;
   Microsoft-Windows-Shell-Setup/FirstLogonCommands. The folder of the copy
-  is removed in a command of its own: specialize always makes it, and in
-  "if exist ... & rmdir" cmd counts the rmdir as part of the if. The last one turns
+  is removed in a command of its own: in "if exist ... & rmdir" cmd counts the
+  rmdir as part of the if. The RunOnce command reads the user folder with
+  !USERPROFILE! (cmd /v:on): %USERPROFILE% inside the \" quotes would let an
+  & or ^ in the account name cut the command in two. The last one turns
   AutoAdminLogon off: when LogonCount runs out Windows removes the stored
   password but leaves AutoAdminLogon on, so once the user adds a password
   every start would show "The user name or password is incorrect". The
@@ -43,7 +45,10 @@
   Microsoft-Windows-Deployment/RunSynchronous (specialize, runs as SYSTEM,
   before the account exists, so the copy waits in %ProgramData% and moves to
   the account's own desktop at the first sign-in: the shared Public desktop
-  needs admin rights to change, which broke self-update).
+  needs admin rights to change, which broke self-update). Every drive is
+  searched, because the letter isn't known. When both the stick and the backup
+  drive have a copy, robocopy /xo keeps the newer one. It returns 1 after a
+  copy, hence the exit 0.
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
   <settings pass="windowsPE">
@@ -59,7 +64,7 @@
         <RunSynchronousCommand wcm:action="add">
           <Order>1</Order>
           <Description>Copy NGplus from the USB stick (the user folder does not exist yet)</Description>
-          <Path>cmd.exe /c mkdir "%ProgramData%\NewGamePlus-setup" &amp; for %d in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %d:\NewGamePlus-setup\ngplus.exe copy /y %d:\NewGamePlus-setup\ngplus.exe "%ProgramData%\NewGamePlus-setup\NGplus.exe"</Path>
+          <Path>cmd.exe /c (for %d in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist %d:\NewGamePlus-setup\ngplus.exe robocopy %d:\NewGamePlus-setup "%ProgramData%\NewGamePlus-setup" ngplus.exe /xo /r:1 /w:1) &amp; exit 0</Path>
         </RunSynchronousCommand>
         <RunSynchronousCommand wcm:action="add">
           <Order>2</Order>
@@ -114,7 +119,7 @@
         <SynchronousCommand wcm:action="add">
           <Order>3</Order>
           <Description>Open NGplus on After reset once the desktop shows</Description>
-          <CommandLine>cmd.exe /c if exist "%USERPROFILE%\Desktop\NGplus.exe" reg add HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /v NewGamePlus /t REG_SZ /d "cmd.exe /c start \"\" \"%USERPROFILE%\Desktop\NGplus.exe\" --open after-reset" /f</CommandLine>
+          <CommandLine>cmd.exe /v:on /c if exist "!USERPROFILE!\Desktop\NGplus.exe" reg add HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /v NewGamePlus /t REG_SZ /d "cmd.exe /c start \"\" \"!USERPROFILE!\Desktop\NGplus.exe\" --open after-reset" /f</CommandLine>
         </SynchronousCommand>
         <SynchronousCommand wcm:action="add">
           <Order>4</Order>

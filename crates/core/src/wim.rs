@@ -21,9 +21,26 @@ const RESHDR_COMPRESSED: u8 = 0x04;
 /// The XML is a few KB per image; anything far bigger is not a real header.
 const MAX_XML: u64 = 16 << 20;
 
+/// `<ARCH>` of Windows for Intel and AMD PCs (PROCESSOR_ARCHITECTURE_AMD64);
+/// 12 is ARM64, 0 is 32-bit.
+pub const ARCH_AMD64: u32 = 9;
+
 /// The Windows build of the images in a WIM or ESD file, e.g. 26300.
 /// `None` if the file can't be read or isn't a WIM.
 pub fn image_build(path: &Path) -> Option<u32> {
+    build_from_xml(&read_xml(path)?)
+}
+
+/// The processor the first image is for (see [`ARCH_AMD64`]).
+pub fn image_arch(path: &Path) -> Option<u32> {
+    arch_from_xml(&read_xml(path)?)
+}
+
+fn arch_from_xml(xml: &str) -> Option<u32> {
+    between(xml, "<ARCH>", "</ARCH>")?.trim().parse().ok()
+}
+
+fn read_xml(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut header = [0u8; HEADER_LEN];
     file.read_exact(&mut header).ok()?;
@@ -31,7 +48,14 @@ pub fn image_build(path: &Path) -> Option<u32> {
     file.seek(SeekFrom::Start(offset)).ok()?;
     let mut xml = vec![0u8; len];
     file.read_exact(&mut xml).ok()?;
-    build_from_xml(&xml)
+    Some(decode(&xml))
+}
+
+/// UTF-16LE to text.
+fn decode(bytes: &[u8]) -> String {
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = pairs.iter().map(|&p| u16::from_le_bytes(p)).collect();
+    String::from_utf16_lossy(&units)
 }
 
 /// Offset and length of the XML metadata, from the WIM header.
@@ -50,14 +74,11 @@ fn xml_location(header: &[u8]) -> Option<(u64, usize)> {
     Some((offset, usize::try_from(size).ok()?))
 }
 
-/// The highest `<VERSION><BUILD>` in the WIM's UTF-16LE XML. The images of
+/// The highest `<VERSION><BUILD>` in the WIM's XML. The images of
 /// one ISO share a build, so the highest is that build.
-fn build_from_xml(bytes: &[u8]) -> Option<u32> {
-    let (pairs, _) = bytes.as_chunks::<2>();
-    let units: Vec<u16> = pairs.iter().map(|&p| u16::from_le_bytes(p)).collect();
-    let xml = String::from_utf16_lossy(&units);
+fn build_from_xml(xml: &str) -> Option<u32> {
     let mut best = None;
-    let mut rest = xml.as_str();
+    let mut rest = xml;
     while let Some(version) = between(rest, "<VERSION>", "</VERSION>") {
         if let Some(build) =
             between(version, "<BUILD>", "</BUILD>").and_then(|b| b.trim().parse::<u32>().ok())
@@ -77,11 +98,20 @@ fn between<'a>(text: &'a str, open: &str, close: &str) -> Option<&'a str> {
     Some(&text[start..start + len])
 }
 
+/// An install.wim with nothing but its metadata, for one processor.
+#[cfg(test)]
+pub(crate) fn fake_for_arch(arch: u32) -> Vec<u8> {
+    tests::fake_wim(
+        &tests::utf16(&tests::XML.replace("<ARCH>9<", &format!("<ARCH>{arch}<"))),
+        0,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn utf16(text: &str) -> Vec<u8> {
+    pub(super) fn utf16(text: &str) -> Vec<u8> {
         let mut out = vec![0xFF, 0xFE]; // BOM
         for unit in text.encode_utf16() {
             out.extend_from_slice(&unit.to_le_bytes());
@@ -90,7 +120,7 @@ mod tests {
     }
 
     /// A WIM header followed by its XML, the way Windows ISOs store it.
-    fn fake_wim(xml: &[u8], flags: u8) -> Vec<u8> {
+    pub(super) fn fake_wim(xml: &[u8], flags: u8) -> Vec<u8> {
         let mut wim = vec![0u8; HEADER_LEN];
         wim[..8].copy_from_slice(MAGIC);
         wim[8..12].copy_from_slice(&(HEADER_LEN as u32).to_le_bytes());
@@ -104,7 +134,7 @@ mod tests {
         wim
     }
 
-    const XML: &str = "<WIM><TOTALBYTES>5368709120</TOTALBYTES>\
+    pub(super) const XML: &str = "<WIM><TOTALBYTES>5368709120</TOTALBYTES>\
         <IMAGE INDEX=\"1\"><NAME>Windows 11 Home</NAME><WINDOWS><ARCH>9</ARCH>\
         <VERSION><MAJOR>10</MAJOR><MINOR>0</MINOR><BUILD>26300</BUILD>\
         <SPBUILD>9457</SPBUILD><SPLEVEL>0</SPLEVEL></VERSION></WINDOWS></IMAGE>\
@@ -118,6 +148,9 @@ mod tests {
         let path = dir.path().join("install.wim");
         std::fs::write(&path, fake_wim(&utf16(XML), 0)).unwrap();
         assert_eq!(image_build(&path), Some(26300));
+        assert_eq!(image_arch(&path), Some(ARCH_AMD64));
+        std::fs::write(&path, fake_for_arch(12)).unwrap();
+        assert_eq!(image_arch(&path), Some(12));
     }
 
     #[test]
@@ -125,7 +158,7 @@ mod tests {
         let xml = "<WIM><IMAGE INDEX=\"1\"><VERSION><BUILD>22621</BUILD></VERSION></IMAGE>\
             <IMAGE INDEX=\"2\"><VERSION><BUILD> 26100 </BUILD></VERSION></IMAGE>\
             <IMAGE INDEX=\"3\"><VERSION><BUILD>x</BUILD></VERSION></IMAGE></WIM>";
-        assert_eq!(build_from_xml(&utf16(xml)), Some(26100));
+        assert_eq!(build_from_xml(xml), Some(26100));
     }
 
     #[test]

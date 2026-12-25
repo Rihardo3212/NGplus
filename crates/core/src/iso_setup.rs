@@ -84,7 +84,8 @@ impl SetupMedia {
 }
 
 /// Setup media among `drives`, mounted ISOs first. Never the Windows drive
-/// or network drives.
+/// or network drives. Mounted ISOs are only in
+/// [`crate::system::list_drives_and_discs`].
 pub fn find_setup_media(drives: &[Drive]) -> Vec<SetupMedia> {
     find_setup_media_with(drives, |d| PathBuf::from(format!("{}\\", d.letter)))
 }
@@ -180,15 +181,19 @@ pub fn write_answer(dir: &Path, account: &str) -> Result<String> {
     }
     std::fs::create_dir_all(dir).map_err(io("create", dir))?;
     let answer = dir.join(ANSWER_NAME);
+    usb::place_answer(
+        dir,
+        ANSWER_NAME,
+        state.other,
+        KEPT_NAME,
+        &usb::answer_file(&account),
+    )?;
     let mut done = String::new();
     if state.other {
-        let kept = dir.join(KEPT_NAME);
-        std::fs::rename(&answer, &kept).map_err(io("rename", &answer))?;
         done.push_str(&format!(
             "renamed the earlier answer file to \"{KEPT_NAME}\"; "
         ));
     }
-    std::fs::write(&answer, usb::answer_file(&account)).map_err(io("write", &answer))?;
     done.push_str(&format!(
         "wrote {} (local account \"{account}\")",
         answer.display()
@@ -267,25 +272,6 @@ impl Writer {
             }
         }
     }
-}
-
-/// Copies NGplus into `<root>\NewGamePlus-setup`, where the answer file's
-/// specialize command looks for it.
-fn copy_exe(exe: &Path, root: &Path) -> Result<PathBuf> {
-    let dir = root.join(SETUP_DIR);
-    std::fs::create_dir_all(&dir).map_err(io("create", &dir))?;
-    let target = dir.join("ngplus.exe");
-    // Running from that very copy: nothing to do.
-    let same = matches!(
-        (std::fs::canonicalize(exe), std::fs::canonicalize(&target)),
-        (Ok(a), Ok(b)) if a == b
-    );
-    if !same {
-        std::fs::copy(exe, &target).map_err(io("copy to", &target))?;
-    }
-    let readme = dir.join("README.txt");
-    std::fs::write(&readme, README).map_err(io("write", &readme))?;
-    Ok(target)
 }
 
 /// NGplus's files in `<root>\NewGamePlus-setup`.
@@ -391,6 +377,21 @@ impl IsoSetupStep {
         }
     }
 
+    /// The new Windows can't open a BitLocker drive until the user unlocks
+    /// it, so setup won't find NGplus there (not looked up in tests).
+    fn copy_is_locked(&self) -> bool {
+        match (&self.writer, &self.copy_to) {
+            (Writer::Admin, Some(root)) => crate::system::bitlocker_on(root) == Some(true),
+            _ => false,
+        }
+    }
+
+    /// Setup refuses the partition Windows is on while BitLocker is active
+    /// there (not looked up in tests).
+    fn bitlocker_in_the_way(&self) -> bool {
+        matches!(self.writer, Writer::Admin) && crate::system::bitlocker_blocks_setup()
+    }
+
     fn check(&self) -> Result<AnswerState> {
         usb::check_account_name(&self.account).map_err(Error::Message)?;
         if !usb::is_windows_setup(&self.media) {
@@ -399,6 +400,9 @@ impl IsoSetupStep {
                  Mount a Windows 11 ISO first.",
                 self.media.display()
             )));
+        }
+        if let Some(why) = usb::wrong_processor(&self.media) {
+            return Err(Error::Message(why));
         }
         if !self.exe.is_file() {
             return Err(Error::Message(format!(
@@ -421,6 +425,21 @@ impl IsoSetupStep {
         }
         Ok(state)
     }
+}
+
+/// What to do when BitLocker is active on the Windows drive. NGplus doesn't
+/// pause it itself: that lowers the PC's protection, so it is the user's call.
+fn pause_bitlocker(drive: &str) -> PreviewItem {
+    PreviewItem::new(
+        ItemKind::Warning,
+        format!("Pause BitLocker on {drive} first"),
+        format!(
+            "it is encrypted, and setup can't install there while BitLocker is on. \
+             Right-click Start, open Terminal (Admin) and run \
+             \"manage-bde -protectors -disable {drive}\". Nothing is decrypted, and it turns \
+             on again at the next restart if you don't reinstall"
+        ),
+    )
 }
 
 impl Step for IsoSetupStep {
@@ -460,7 +479,18 @@ impl Step for IsoSetupStep {
             "made by setup with no password and signed in to once by itself; add a \
              password afterwards in Settings → Accounts → Sign-in options",
         ));
+        let locked = self.copy_is_locked();
         match &self.copy_to {
+            Some(root) if locked => items.push(PreviewItem::new(
+                ItemKind::Warning,
+                "NGplus won't be put on the desktop",
+                format!(
+                    "{} is encrypted with BitLocker and stays locked during setup. Unlock it \
+                     with its recovery key or password in the new Windows, then open NGplus \
+                     from your backup",
+                    root.display()
+                ),
+            )),
             Some(root) => items.push(PreviewItem::new(
                 ItemKind::Add,
                 root.join(SETUP_DIR).join("ngplus.exe").display().to_string(),
@@ -483,6 +513,10 @@ impl Step for IsoSetupStep {
              it then installs Windows fresh instead of upgrading. Setup asks for \
              admin permission itself",
         ));
+        let drive = crate::paths::windows_drive();
+        if self.bitlocker_in_the_way() {
+            items.push(pause_bitlocker(&drive));
+        }
         let edition = crate::system::windows_version().name;
         items.push(PreviewItem::new(
             ItemKind::Manual,
@@ -498,7 +532,6 @@ impl Step for IsoSetupStep {
                 )
             },
         ));
-        let drive = crate::paths::windows_drive();
         let partition = self.windows_partition();
         items.push(PreviewItem::new(
             ItemKind::Manual,
@@ -520,7 +553,9 @@ impl Step for IsoSetupStep {
             "Still up to you in setup",
             "language, keyboard, edition and where to install, then region and keyboard",
         ));
-        if let Some(root) = &self.copy_to {
+        if let Some(root) = &self.copy_to
+            && !locked
+        {
             items.push(PreviewItem::new(
                 ItemKind::Warning,
                 format!("Keep {} plugged in", root.display()),
@@ -545,7 +580,7 @@ impl Step for IsoSetupStep {
         let state = self.check()?;
         if let Some(root) = &self.copy_to {
             ctx.progress(0.1, "Copying NGplus…");
-            let target = copy_exe(&self.exe, root)?;
+            let target = usb::copy_exe(&self.exe, &root.join(SETUP_DIR), README)?;
             ctx.log(format!("copied NGplus to {}", target.display()));
         }
         ctx.progress(0.5, "Writing the answer file…");

@@ -133,7 +133,7 @@ impl Drive {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct RawDisk {
     #[serde(rename = "DeviceID")]
@@ -148,13 +148,23 @@ struct RawDisk {
 /// Lists drives that have a file system and can be written to (skips empty
 /// card readers and every CD/DVD drive, even one with a disc in it).
 pub fn list_drives() -> Result<Vec<Drive>> {
+    read_drives(false)
+}
+
+/// [`list_drives`] plus the discs in CD/DVD drives, which is what a mounted
+/// ISO is.
+pub fn list_drives_and_discs() -> Result<Vec<Drive>> {
+    read_drives(true)
+}
+
+fn read_drives(discs: bool) -> Result<Vec<Drive>> {
     let raw: Vec<RawDisk> = process::powershell_json(
         "Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,DriveType,Size,FreeSpace,VolumeName,FileSystem",
     )?;
-    Ok(drives_from_raw(raw, &crate::paths::windows_drive()))
+    Ok(drives_from_raw(raw, &crate::paths::windows_drive(), discs))
 }
 
-fn drives_from_raw(raw: Vec<RawDisk>, windows_drive: &str) -> Vec<Drive> {
+fn drives_from_raw(raw: Vec<RawDisk>, windows_drive: &str, discs: bool) -> Vec<Drive> {
     let mut drives: Vec<Drive> = raw
         .into_iter()
         .filter_map(|d| {
@@ -162,7 +172,7 @@ fn drives_from_raw(raw: Vec<RawDisk>, windows_drive: &str) -> Vec<Drive> {
             let size = d.size.unwrap_or(0);
             // 5 = CD/DVD: a Windows install disc has a size too, but a
             // backup can't go there.
-            if size == 0 || d.drive_type == Some(5) {
+            if size == 0 || (d.drive_type == Some(5) && !discs) {
                 return None;
             }
             let kind = match d.drive_type.unwrap_or(0) {
@@ -192,12 +202,29 @@ fn drives_from_raw(raw: Vec<RawDisk>, windows_drive: &str) -> Vec<Drive> {
 /// A backup on an encrypted drive can only be opened after the reset with
 /// that drive's recovery key (or its password, for a USB drive).
 pub fn bitlocker_on(path: &Path) -> Option<bool> {
+    bitlocker_from_shell(&bitlocker_value(path)?)
+}
+
+/// Whether Windows setup refuses to install over the Windows on this PC
+/// because BitLocker is active there. Paused (suspended) is fine.
+pub fn bitlocker_blocks_setup() -> bool {
+    let windows = format!("{}\\", crate::paths::windows_drive());
+    bitlocker_value(Path::new(&windows)).is_some_and(|v| blocks_setup(&v))
+}
+
+fn bitlocker_value(path: &Path) -> Option<String> {
     let drive = crate::paths::drive_of(path)?;
     let out = process::powershell(&format!(
         "(New-Object -ComObject Shell.Application).NameSpace('{drive}\\').Self.ExtendedProperty('System.Volume.BitLockerProtection')"
     ))
     .ok()?;
-    bitlocker_from_shell(&out.stdout)
+    Some(out.stdout)
+}
+
+/// From a value as described at [`bitlocker_from_shell`]. In a test
+/// reinstall setup refused 1 and took 5.
+fn blocks_setup(value: &str) -> bool {
+    matches!(value.trim(), "1" | "3")
 }
 
 /// Explorer's `System.Volume.BitLockerProtection` value. Microsoft doesn't
@@ -227,6 +254,14 @@ mod tests {
     }
 
     #[test]
+    fn setup_takes_a_paused_bitlocker_drive() {
+        assert!(blocks_setup("1\r\n"));
+        for fine in ["5\r\n", "2", "8", "0", ""] {
+            assert!(!blocks_setup(fine), "{fine:?}");
+        }
+    }
+
+    #[test]
     fn bitlocker_reads_a_real_drive() {
         // Read-only: asks Explorer about the Windows drive.
         let windows = crate::paths::windows_drive();
@@ -242,7 +277,20 @@ mod tests {
                 {"DeviceID":"D:","DriveType":3,"Size":2000000000000,"FreeSpace":1200000000000,"VolumeName":"Games","FileSystem":"NTFS"}]"#,
         )
         .unwrap();
-        let drives = drives_from_raw(raw, "C:");
+        // A mounted ISO is a disc, so finding setup media needs them.
+        let with_discs = drives_from_raw(raw.clone(), "C:", true);
+        assert_eq!(
+            with_discs
+                .iter()
+                .map(|d| (d.letter.as_str(), d.kind))
+                .collect::<Vec<_>>(),
+            [
+                ("C:", DriveKind::Local),
+                ("D:", DriveKind::Local),
+                ("F:", DriveKind::Other)
+            ]
+        );
+        let drives = drives_from_raw(raw, "C:", false);
         assert_eq!(drives.len(), 2);
         assert!(drives[0].is_windows);
         assert_eq!(drives[1].letter, "D:");

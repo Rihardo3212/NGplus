@@ -196,7 +196,8 @@ pub fn mount_iso(iso: &Path) -> Result<MountedIso> {
     })?;
     let letter = parsed
         .letter
-        .filter(|l| !l.is_empty())
+        // A volume without a letter reports the character 0.
+        .filter(|l| l.len() == 1 && l.chars().all(|c| c.is_ascii_alphabetic()))
         .ok_or_else(|| Error::msg("The ISO was mounted but got no drive letter."))?;
     let drive = format!("{letter}:");
     if !parsed.install {
