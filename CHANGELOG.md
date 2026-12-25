@@ -7,6 +7,30 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-25
+
+Found by a full reset in a virtual machine (update, back up, reinstall, restore).
+
+### Changed
+- **Reset Windows → From an ISO:** the preview of a reinstall without the Microsoft
+  account uses the whole width of the page, with its **Start setup** button in the
+  bar at the bottom. It was a long, narrow column with the button out of sight.
+- With the answer file in place, the steps on that page are the ones setup really
+  shows. They said "Change what to keep", which setup doesn't ask then.
+
+### Fixed
+- With the answer file in place, the button at the bottom started setup without it.
+- ISO files that are too small to be Windows, such as a download that didn't
+  finish, are no longer offered.
+- Updating a backup also updates the PC name and Windows version it says it is from.
+- After a reset, the page no longer says the answer file is in place for the next one.
+  That was the file the reset had already used; you can remove it there.
+- The preview for removing the answer file no longer holds up the window.
+- When a restore turns on dark mode, NGplus itself switches to dark right away too.
+  It stayed light until it was opened again.
+- Removing the old Windows says how much space it really freed. It said "about
+  2.5 MB" for several GB, because most of that folder can't be read without admin.
+
 ## [0.21.1] - 2026-12-22
 
 ### Fixed
@@ -803,7 +827,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/Rihardo3212/NGplus/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/Rihardo3212/NGplus/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/Rihardo3212/NGplus/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/Rihardo3212/NGplus/compare/v0.19.1...v0.20.0

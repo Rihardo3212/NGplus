@@ -167,8 +167,12 @@ fn copy_target() -> Option<PathBuf> {
 }
 
 fn set_answer_present(ui: &AppWindow) {
-    ui.global::<ReadyState>()
-        .set_answer_present(AnswerState::read(&iso_setup::answer_dir()).ours);
+    let dir = iso_setup::answer_dir();
+    let ours = AnswerState::read(&dir).ours;
+    let used = iso_setup::already_used(&dir, ngplus_core::system::account_created());
+    let state = ui.global::<ReadyState>();
+    state.set_answer_present(ours && !used);
+    state.set_answer_used(used);
 }
 
 /// Mounts the ISO if needed (read-only), builds the step and shows its
@@ -180,8 +184,17 @@ fn answer_preview(ui: &AppWindow, remove: bool) {
     state.set_answer_message(SharedString::new());
     let copy_to = copy_target();
     if remove {
-        let mut step = RemoveIsoSetupStep::new(copy_to);
-        show_answer_preview(ui, step.preview().map(|p| (p, Box::new(step) as _)));
+        // Looks on the backup drive, which can be slow to wake up.
+        state.set_iso_busy(true);
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let mut step = RemoveIsoSetupStep::new(copy_to);
+            let result = step.preview().map(|p| (p, Box::new(step) as _));
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.global::<ReadyState>().set_iso_busy(false);
+                show_answer_preview(&ui, result);
+            });
+        });
         return;
     }
     let account = match usb::check_account_name(&state.get_usb_account()) {

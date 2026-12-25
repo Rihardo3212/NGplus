@@ -160,6 +160,11 @@ impl Manifest {
     pub fn touch(&mut self) {
         self.updated = chrono::Local::now().to_rfc3339();
         self.ngplus_version = crate::VERSION.into();
+        // A backup is updated after a reset too: another name or edition.
+        let version = crate::system::windows_version();
+        self.pc_name = crate::system::computer_name();
+        self.windows = version.describe();
+        self.windows_build = version.build;
         if let Ok(home) = std::env::var("USERPROFILE")
             && !home.is_empty()
         {

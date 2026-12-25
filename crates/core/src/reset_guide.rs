@@ -52,6 +52,10 @@ impl IsoFile {
     }
 }
 
+/// Windows 11 ISOs are over 4 GB; anything this small is something else, or
+/// a download that didn't finish.
+const MIN_ISO: u64 = 1_000_000_000;
+
 fn isos_in(dir: &Path, depth: usize, out: &mut Vec<IsoFile>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -104,6 +108,7 @@ pub fn find_isos(backup: Option<&BackupDir>, drive_letters: &[String]) -> Vec<Is
             isos_in(Path::new(&format!("{letter}\\")), 1, &mut out);
         }
     }
+    out.retain(|iso| iso.size >= MIN_ISO);
     sort_isos(&mut out);
     out
 }
@@ -362,6 +367,22 @@ mod tests {
             "too deep is skipped"
         );
         assert!(found[0].looks_like_windows());
+    }
+
+    #[test]
+    fn unfinished_downloads_are_not_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = BackupDir::new(dir.path());
+        std::fs::write(dir.path().join("Win11.iso"), b"").unwrap();
+        // Sparse, so it takes no room on the drive.
+        let full = std::fs::File::create(dir.path().join("Win11_full.iso")).unwrap();
+        full.set_len(MIN_ISO).unwrap();
+        let found: Vec<PathBuf> = find_isos(Some(&backup), &[])
+            .into_iter()
+            .map(|i| i.path)
+            .filter(|p| p.starts_with(dir.path()))
+            .collect();
+        assert_eq!(found, [dir.path().join("Win11_full.iso")]);
     }
 
     #[test]

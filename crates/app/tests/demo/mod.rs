@@ -6,8 +6,9 @@ use slint::ComponentHandle;
 use super::*;
 
 /// Every page in every state worth looking at: (screen, stage, file name).
-/// For Reset Windows the "stage" is the way: 0 ISO, 1 Reset this PC, 2 USB.
-pub const SCREENS: [(Screen, i32, &str); 19] = [
+/// For Reset Windows the "stage" is the way: 0 ISO, 1 Reset this PC, 2 USB;
+/// then the ISO with the answer file: 3 its preview, 4 in place.
+pub const SCREENS: [(Screen, i32, &str); 21] = [
     (Screen::Home, 0, "home"),
     (Screen::BeforeReset, 0, "back-up"),
     (Screen::BeforeReset, 1, "back-up-preview"),
@@ -15,6 +16,8 @@ pub const SCREENS: [(Screen, i32, &str); 19] = [
     (Screen::Ready, 0, "reset-windows"),
     (Screen::Ready, 1, "reset-this-pc"),
     (Screen::Ready, 2, "reset-usb"),
+    (Screen::Ready, 3, "reset-iso-preview"),
+    (Screen::Ready, 4, "reset-iso-ready"),
     (Screen::AfterReset, 0, "restore"),
     (Screen::AfterReset, 1, "restore-choose"),
     (Screen::AfterReset, 2, "restore-preview"),
@@ -40,7 +43,11 @@ pub fn show(ui: &AppWindow, screen: Screen, stage: i32) {
     let stage_of = |s: Screen| if screen == s { stage } else { 0 };
     ui.global::<BeforeState>()
         .set_stage(stage_of(Screen::BeforeReset));
-    ui.global::<ReadyState>().set_way(stage_of(Screen::Ready));
+    let ready = ui.global::<ReadyState>();
+    let way = stage_of(Screen::Ready);
+    ready.set_way(if way < 3 { way } else { 0 });
+    ready.set_answer_stage(if way == 3 { 1 } else { 0 });
+    ready.set_answer_present(way == 4);
     ui.global::<AfterState>()
         .set_stage(stage_of(Screen::AfterReset));
     ui.global::<DebloatState>()
@@ -320,6 +327,16 @@ pub fn fill(ui: &AppWindow) {
     ready.set_disk("C: · Example NVMe SSD · 954 GB".into());
     ready.set_usb_drive("F: ESD-USB · 28.9 GB".into());
     ready.set_usb_account("Alex".into());
+    // As IsoSetupStep words it.
+    ready.set_answer_preview(s(&[
+        r"Reinstall Windows from D:\ without the Microsoft account:",
+        r"+ C:\WINDOWS\Panther\Unattend\Unattend.xml — the new Windows skips the Microsoft account, license and privacy screens",
+        r#"+ Local account "Alex" — made by setup with no password and signed in to once by itself; add a password afterwards in Settings → Accounts → Sign-in options"#,
+        r"+ E:\NewGamePlus-setup\ngplus.exe — copied to the new desktop during setup; opens Restore at the first sign-in",
+        r"+ Start D:\setup.exe /Unattend:C:\WINDOWS\Panther\Unattend\Unattend.xml — setup only reads the answer file when it is started this way; it then installs Windows fresh instead of upgrading. Setup asks for admin permission itself",
+        r#"! In setup: language and keyboard, then "I don't have a product key" — if it asks for the edition, pick Windows 11 Pro (what this PC has now): Windows normally activates again by itself"#,
+        r"! Where to install: pick Disk 0 Partition 3 (930.6 GB), where Windows is now (C:) — don't delete or format anything. Your user folders are moved to C:\Windows.old\Users, not deleted",
+    ]));
 
     let after = ui.global::<AfterState>();
     after.set_can_run(true);

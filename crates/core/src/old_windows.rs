@@ -46,6 +46,28 @@ pub fn find() -> Option<PathBuf> {
     crate::reset_guide::windows_old()
 }
 
+/// Below this an incomplete count says nothing: a real Windows is far bigger,
+/// so nearly all of it was in folders this app can't read.
+const TELLING_SIZE: u64 = 1 << 30;
+
+/// "4.2 GB · " for the preview, or nothing when the size isn't known.
+fn size_text(bytes: u64, complete: bool) -> String {
+    match (bytes, complete) {
+        (0, _) => String::new(),
+        (_, true) => format!("{} · ", format_bytes(bytes)),
+        (_, false) if bytes >= TELLING_SIZE => format!("at least {} · ", format_bytes(bytes)),
+        _ => String::new(),
+    }
+}
+
+/// ", about 12 GB freed" from the free space before and after.
+fn freed_text(before: Option<u64>, after: Option<u64>) -> String {
+    match before.zip(after).map(|(b, a)| a.saturating_sub(b)) {
+        Some(freed) if freed > 0 => format!(", about {} freed", format_bytes(freed)),
+        _ => String::new(),
+    }
+}
+
 /// Adds up the sizes of the files it can read, for at most `budget`.
 /// Returns the bytes and whether it saw everything.
 pub fn measure(path: &Path, budget: Duration) -> (u64, bool) {
@@ -157,13 +179,7 @@ impl Step for RemoveOldWindows {
         let (bytes, complete) = *self
             .size
             .get_or_insert_with(|| measure(&self.path, Duration::from_secs(15)));
-        let size = if bytes == 0 {
-            String::new()
-        } else if complete {
-            format!("{} · ", format_bytes(bytes))
-        } else {
-            format!("at least {} · ", format_bytes(bytes))
-        };
+        let size = size_text(bytes, complete);
         Ok(Preview {
             summary: format!("Free the space {} takes", self.path.display()),
             items: vec![
@@ -204,6 +220,7 @@ impl Step for RemoveOldWindows {
             0.1,
             "Removing the old Windows (this can take a few minutes)…",
         );
+        let before = crate::os::free_space(&self.path);
         let done = if crate::elevate::is_elevated() {
             remove_now()?
         } else {
@@ -224,10 +241,7 @@ impl Step for RemoveOldWindows {
         };
         ctx.log(&done);
         ctx.progress(1.0, "Done");
-        let freed = match self.size {
-            Some((bytes, _)) if bytes > 0 => format!(", about {} freed", format_bytes(bytes)),
-            _ => String::new(),
-        };
+        let freed = freed_text(before, crate::os::free_space(&self.path));
         Ok(StepReport::new(format!("Removed the old Windows{freed}")))
     }
 }
@@ -321,6 +335,21 @@ mod tests {
         assert!(done.contains("isn't there"));
         let mut step = RemoveOldWindows::new(&empty);
         assert!(step.preview().unwrap().items.is_empty());
+    }
+
+    #[test]
+    fn sizes_are_only_said_when_they_mean_something() {
+        assert_eq!(size_text(5 << 30, true), "5.0 GB · ");
+        assert_eq!(size_text(5 << 30, false), "at least 5.0 GB · ");
+        // Without admin only a few files of the old Windows are readable.
+        assert_eq!(size_text(2_500_000, false), "");
+        assert_eq!(size_text(0, true), "");
+        assert_eq!(
+            freed_text(Some(10 << 30), Some(22 << 30)),
+            ", about 12.0 GB freed"
+        );
+        assert_eq!(freed_text(Some(10), Some(5)), "");
+        assert_eq!(freed_text(None, Some(5)), "");
     }
 
     #[test]

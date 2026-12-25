@@ -272,3 +272,35 @@ fn home_follows_the_reset_and_lists_findings() {
     assert_eq!(*acts.borrow(), [(0, 2)]);
     assert_eq!(ui.get_current_screen(), Screen::Health);
 }
+
+/// Setup must be started with the answer file once it is in place; the plain
+/// start would ignore it and ask for a Microsoft account.
+#[test]
+fn setup_starts_with_the_answer_file_once_it_is_there() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let ready = ui.global::<ReadyState>();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = calls.clone();
+    ready.on_mount_or_start(move || sink.borrow_mut().push("plain"));
+    let sink = calls.clone();
+    ready.on_answer_prepare(move || sink.borrow_mut().push("preview"));
+    let sink = calls.clone();
+    ready.on_answer_confirm(move || sink.borrow_mut().push("confirm"));
+    ready.set_has_backup(true);
+    ready.set_iso_path(r"E:\Win11.iso".into());
+    ui.set_current_screen(Screen::Ready);
+    ui.show().unwrap();
+
+    press(&ui, "Mount & start setup");
+    press(&ui, "Reinstall from an ISO without the Microsoft account");
+    ready.set_answer_stage(1);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    press(&ui, "Confirm and start setup");
+    ready.set_answer_stage(0);
+    ready.set_answer_present(true);
+    ready.set_iso_mounted(true);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    press(&ui, "Preview setup");
+    assert_eq!(*calls.borrow(), ["plain", "preview", "confirm", "preview"]);
+}

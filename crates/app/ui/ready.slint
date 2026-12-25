@@ -51,6 +51,8 @@ export global ReadyState {
     in-out property <bool> answer-removing;
     // NGplus's answer file is in place (setup hasn't run yet).
     in-out property <bool> answer-present;
+    // One from the last reset is still there; setup already used it.
+    in-out property <bool> answer-used;
     in-out property <[string]> answer-preview;
     in-out property <string> answer-message;
     in-out property <bool> answer-error;
@@ -164,6 +166,21 @@ component Lines inherits Rectangle {
     }
 }
 
+// The preview of setup with the answer file, or of taking the file away.
+// Its buttons are in the bar.
+component AnswerPreview inherits Panel {
+    title: ReadyState.answer-removing ? @tr("Remove the answer file") : @tr("Check what will happen");
+    if ReadyState.answer-stage == 1: Lines {
+        lines: ReadyState.answer-preview;
+    }
+    if ReadyState.answer-stage == 2: BusyLine {
+        text: ReadyState.answer-removing ? @tr("Removing…") : @tr("Writing the answer file and starting setup…");
+    }
+    if !ReadyState.answer-removing: SmallText {
+        text: @tr("Windows asks for admin permission twice: for NGplus, then for setup.");
+    }
+}
+
 component IsoWay inherits HorizontalLayout {
     spacing: Theme.card-gap;
 
@@ -215,21 +232,22 @@ component IsoWay inherits HorizontalLayout {
 
         Divider { }
 
+        // Setup asks other things when it runs with the answer file.
         StepLine {
             number: 1;
-            text: @tr("Start setup with the button below");
-            detail: @tr("NGplus mounts the ISO and opens Windows setup.");
+            text: ReadyState.answer-present ? @tr("In setup: language, keyboard, \"I don't have a product key\"") : @tr("Start setup with the button below");
+            detail: ReadyState.answer-present ? @tr("If it asks for the edition, pick the one you have now.") : @tr("NGplus mounts the ISO and opens Windows setup.");
         }
 
         StepLine {
             number: 2;
-            text: @tr("Choose Change what to keep, then Nothing");
-            warning: @tr("Otherwise setup keeps the old Windows and you don't get a clean one.");
+            text: ReadyState.answer-present ? @tr("Pick the partition Windows is on now") : @tr("Choose Change what to keep, then Nothing");
+            warning: ReadyState.answer-present ? @tr("Don't delete or format anything.") : @tr("Otherwise setup keeps the old Windows and you don't get a clean one.");
         }
 
         StepLine {
             number: 3;
-            text: @tr("Let it install, then open NGplus again");
+            text: ReadyState.answer-present ? @tr("Let it install; NGplus opens by itself") : @tr("Let it install, then open NGplus again");
             detail: ReadyState.exe-path;
         }
     }
@@ -238,71 +256,45 @@ component IsoWay inherits HorizontalLayout {
         title: @tr("Skip the Microsoft account (optional)");
         text: @tr("Makes a local account with no password, also without internet, and opens NGplus when Windows is ready. Setup installs Windows fresh: you pick the partition Windows is on now.");
 
-        if ReadyState.answer-present && ReadyState.answer-stage == 0: Notice {
+        if ReadyState.answer-present: Notice {
             kind: "success";
-            text: @tr("The answer file is in place. Only setup started from this card uses it.");
+            text: @tr("The answer file is in place.");
         }
 
-        if !ReadyState.answer-removing: AccountName {
-            enabled: ReadyState.answer-stage == 0 && !ReadyState.iso-busy;
+        if ReadyState.answer-used: SmallText {
+            text: @tr("The answer file from your last reset is still there. You can remove it; a new preview here replaces it.");
         }
 
-        if ReadyState.answer-stage == 1: Lines {
-            lines: ReadyState.answer-preview;
+        AccountName {
+            enabled: !ReadyState.iso-busy;
         }
-        if ReadyState.answer-stage == 2: BusyLine {
-            text: ReadyState.answer-removing ? @tr("Removing…") : @tr("Writing the answer file and starting setup…");
-        }
+
         if ReadyState.answer-message != "": SmallText {
             text: ReadyState.answer-message;
             color: ReadyState.answer-error ? Theme.danger : Theme.success;
         }
 
-        if ReadyState.answer-stage == 1: HorizontalLayout {
-            spacing: 10px;
-            alignment: start;
-            PrimaryButton {
-                text: ReadyState.answer-removing ? @tr("Remove") : @tr("Start setup");
-                label: ReadyState.answer-removing ? @tr("Confirm removing the answer file") : @tr("Confirm and start setup");
-                enabled: !JobState.locked;
-                clicked => {
-                    ReadyState.answer-confirm();
-                }
-            }
-
-            SecondaryButton {
-                text: @tr("Cancel");
-                clicked => {
-                    ReadyState.answer-cancel();
-                }
-            }
-        }
-        if ReadyState.answer-stage != 1: HorizontalLayout {
-            spacing: 6px;
+        // With the file in place this is the button in the bar.
+        if !ReadyState.answer-present: HorizontalLayout {
             alignment: start;
             SecondaryButton {
                 text: @tr("Preview…");
                 label: @tr("Reinstall from an ISO without the Microsoft account");
-                enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && ReadyState.answer-stage == 0;
+                enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy;
                 clicked => {
                     ReadyState.answer-prepare();
                 }
             }
-
-            if ReadyState.answer-present: VerticalLayout {
-                alignment: center;
-                LinkButton {
-                    text: @tr("Remove the answer file");
-                    enabled: ReadyState.answer-stage == 0;
-                    clicked => {
-                        ReadyState.answer-remove();
-                    }
+        }
+        if ReadyState.answer-present || ReadyState.answer-used: HorizontalLayout {
+            alignment: start;
+            LinkButton {
+                text: @tr("Remove the answer file");
+                enabled: !ReadyState.iso-busy;
+                clicked => {
+                    ReadyState.answer-remove();
                 }
             }
-        }
-
-        SmallText {
-            text: @tr("Windows asks for admin permission twice: for NGplus, then for setup.");
         }
     }
 }
@@ -544,7 +536,8 @@ export component ReadyScreen inherits Page {
         }
     }
 
-    if ReadyState.has-backup && ReadyState.way == 0: IsoWay { }
+    if ReadyState.has-backup && ReadyState.way == 0 && ReadyState.answer-stage == 0: IsoWay { }
+    if ReadyState.has-backup && ReadyState.way == 0 && ReadyState.answer-stage != 0: AnswerPreview { }
     if ReadyState.has-backup && ReadyState.way == 1: RecoveryWay { }
     if ReadyState.has-backup && ReadyState.way == 2: UsbWay { }
 }
@@ -553,11 +546,30 @@ export component ReadyBar inherits VerticalLayout {
     vertical-stretch: 0;
     if ReadyState.has-backup && ReadyState.way != 2: ActionBar {
         text: JobState.locked ? @tr("Wait for the running job to finish before you reset.") : @tr("Your backup stays on {}. Close your other programs first.", ReadyState.backup-drive);
-        if ReadyState.way == 0: PrimaryButton {
-            text: ReadyState.iso-busy ? @tr("Starting…") : ReadyState.iso-mounted ? @tr("Start setup") : @tr("Mount & start setup");
-            enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && ReadyState.answer-stage == 0 && !JobState.locked;
+        if ReadyState.way == 0 && ReadyState.answer-stage == 0: PrimaryButton {
+            // With the answer file in place, setup must be started with it.
+            text: ReadyState.answer-present ? @tr("Preview setup") : ReadyState.iso-busy ? @tr("Starting…") : ReadyState.iso-mounted ? @tr("Start setup") : @tr("Mount & start setup");
+            enabled: ReadyState.iso-path != "" && !ReadyState.iso-busy && !JobState.locked;
             clicked => {
-                ReadyState.mount-or-start();
+                if ReadyState.answer-present {
+                    ReadyState.answer-prepare();
+                } else {
+                    ReadyState.mount-or-start();
+                }
+            }
+        }
+        if ReadyState.way == 0 && ReadyState.answer-stage == 1: SecondaryButton {
+            text: @tr("Cancel");
+            clicked => {
+                ReadyState.answer-cancel();
+            }
+        }
+        if ReadyState.way == 0 && ReadyState.answer-stage == 1: PrimaryButton {
+            text: ReadyState.answer-removing ? @tr("Remove") : @tr("Start setup");
+            label: ReadyState.answer-removing ? @tr("Confirm removing the answer file") : @tr("Confirm and start setup");
+            enabled: !JobState.locked;
+            clicked => {
+                ReadyState.answer-confirm();
             }
         }
         if ReadyState.way == 1: PrimaryButton {

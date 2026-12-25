@@ -43,7 +43,14 @@ impl LiveSettings for WinLive {
             Refresh::None => true,
             Refresh::Mouse => mouse_params(reg).is_some_and(set_mouse),
             Refresh::StickyKeys => sticky_flags(reg).is_some_and(set_sticky_keys),
-            Refresh::Theme => broadcast("ImmersiveColorSet"),
+            Refresh::Theme => {
+                // On the first message a running program may only refresh the
+                // colors it remembers and still answer with the old ones (this
+                // app does), so it follows on the second.
+                let first = broadcast("ImmersiveColorSet");
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                broadcast("ImmersiveColorSet") && first
+            }
         };
         if !ok {
             tracing::warn!(?what, "couldn't tell Windows about the change");

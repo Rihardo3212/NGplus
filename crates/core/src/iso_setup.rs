@@ -150,6 +150,22 @@ impl AnswerState {
     }
 }
 
+/// Whether the answer file in `dir` is NGplus's and a reset already used it.
+/// Windows setup carries the file over into the new Windows, where it is
+/// older than the account that setup made (`account_created`).
+pub fn already_used(
+    dir: &Path,
+    account_created: Option<chrono::DateTime<chrono::FixedOffset>>,
+) -> bool {
+    let written = std::fs::metadata(dir.join(ANSWER_NAME)).and_then(|m| m.modified());
+    match (written, account_created) {
+        (Ok(w), Some(c)) => {
+            AnswerState::read(dir).ours && chrono::DateTime::<chrono::Local>::from(w) < c
+        }
+        _ => false,
+    }
+}
+
 fn io<'a>(action: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -> Error + 'a {
     move |e| Error::io(action, path, e)
 }
@@ -907,6 +923,21 @@ mod tests {
         assert!(!f.answers.join(KEPT_NAME).exists());
         assert!(f.backup.join(SETUP_DIR).join("notes.txt").is_file());
         assert!(!f.backup.join(SETUP_DIR).join("ngplus.exe").exists());
+    }
+
+    #[test]
+    fn a_file_older_than_the_account_was_already_used() {
+        let f = fixture();
+        let now = chrono::Local::now().fixed_offset();
+        let hour = chrono::Duration::hours(1);
+        assert!(!already_used(&f.answers, Some(now)), "no file");
+        write_answer(&f.answers, "Alex").unwrap();
+        assert!(!already_used(&f.answers, Some(now - hour)), "before setup");
+        assert!(already_used(&f.answers, Some(now + hour)), "after setup");
+        assert!(!already_used(&f.answers, None));
+        // Someone else's file is never called ours.
+        std::fs::write(f.answers.join(ANSWER_NAME), "<unattend/>").unwrap();
+        assert!(!already_used(&f.answers, Some(now + hour)));
     }
 
     #[test]
