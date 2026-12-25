@@ -517,7 +517,7 @@ pub fn fill(ui: &AppWindow) {
         "Talon 2026.9.26.18 · C:\\Users\\you\\Downloads\\Talon\\Talon.exe".into(),
     );
     debloat.set_talon_update(
-        "Talon 2026.12.20.19 is out. To use it, get it from Talon's page and unzip it.".into(),
+        "Talon 2026.12.20.19 is out. To use it, download it again and unzip it.".into(),
     );
     debloat.set_talon_new_steps("Remove Clippy".into());
 

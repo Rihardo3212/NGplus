@@ -251,10 +251,12 @@ fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, remember: 
     let exe = picked.or_else(|| Settings::load().talon.locate(None));
     let result = match &exe {
         Some(exe) => talon::check(exe).map_err(|e| e.to_string()),
-        None => Err(format!(
-            "Talon isn't in Downloads or on the Desktop. Get it from Talon's page, unzip it, then find Talon.exe. ({})",
-            talon::PAGE
-        )),
+        None => Err(Settings::load().talon.removed(None).unwrap_or_else(|| {
+            format!(
+                "Talon isn't in Downloads or on the Desktop. Get it, unzip it, then find Talon.exe. ({})",
+                talon::PAGE
+            )
+        })),
     };
     if let (Ok(t), true) = (&result, remember) {
         let mut settings = Settings::load();
@@ -288,7 +290,7 @@ fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, remember: 
     // Asks GitHub, so after everything else.
     let update = match (version, TalonSettings::newest()) {
         (Some(have), Some(latest)) if talon::is_newer(&latest, &have) => {
-            format!("Talon {latest} is out. To use it, get it from Talon's page and unzip it.")
+            format!("Talon {latest} is out. To use it, download it again and unzip it.")
         }
         _ => String::new(),
     };

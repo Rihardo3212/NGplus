@@ -170,11 +170,14 @@ Windows AI packages, a few services. There are two ways to get what it does:
 
 About Talon itself:
 
-- **You download Talon yourself** from its page and unzip it (into Downloads, onto the Desktop or
+- **You download Talon yourself** ([zip](https://raventechnologiesgroup.com/download/?product=talon),
+  free for personal use) and unzip it (into Downloads, onto the Desktop or
   into the backup folder, where NGplus finds it; or pick `Talon.exe`). NGplus never downloads
-  it: Talon isn't code-signed and has no published checksums. NGplus checks that the file says
-  it's Talon by Raven Technologies Group and shows its version. If Windows Security blocks it,
-  NGplus says so; it never adds exceptions to Windows Security.
+  it: Talon isn't code-signed. NGplus checks that the file says
+  it's Talon by Raven Technologies Group and shows its version.
+- **Windows Security may block Talon.** In a test on 2026-12-25 it removed `Talon.exe` right after
+  unzipping. NGplus then says so, but never adds exceptions to Windows Security. The preset
+  "Like Talon" doesn't have this problem.
 - **A new Talon needs no new NGplus.** NGplus reads the steps and their names from the Talon you
   have, and says when a newer one is out. Steps it doesn't know yet are off until you tick them;
   the preview lists everything that runs.

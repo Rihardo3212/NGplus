@@ -279,10 +279,13 @@ pub enum ProfileAction {
 }
 
 fn talon_missing() -> String {
-    format!(
-        "Talon not found in Downloads or on the Desktop. Get it from {}, unzip it, then use --exe <path to Talon.exe>",
-        ngplus_core::talon::PAGE
-    )
+    let settings = ngplus_core::settings::Settings::load();
+    settings.talon.removed(None).unwrap_or_else(|| {
+        format!(
+            "Talon not found in Downloads or on the Desktop. Get it from {}, unzip it, then use --exe <path to Talon.exe>",
+            ngplus_core::talon::PAGE
+        )
+    })
 }
 
 fn parse_preset(name: &str) -> anyhow::Result<Preset> {

@@ -514,7 +514,10 @@ fn show_picked(ui: &AppWindow, picked: Picked) {
 fn check_talon(weak: slint::Weak<AppWindow>, picked: Option<PathBuf>, backup: Option<PathBuf>) {
     let remember = picked.is_some();
     let exe = picked.or_else(|| Settings::load().talon.locate(backup.as_deref()));
-    let result = exe.map(|exe| ngplus_core::talon::check(&exe).map_err(|e| e.to_string()));
+    let result = match exe {
+        Some(exe) => Some(ngplus_core::talon::check(&exe).map_err(|e| e.to_string())),
+        None => Settings::load().talon.removed(backup.as_deref()).map(Err),
+    };
     if let Some(Ok(t)) = &result
         && remember
     {

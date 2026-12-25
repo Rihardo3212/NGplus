@@ -7,6 +7,16 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-25
+
+Found by trying the real Talon in the test VM.
+
+### Fixed
+- When Windows Security removes or blocks `Talon.exe`, NGplus says so. It used to
+  say that Talon isn't in Downloads.
+- Get Talon starts Talon's download again. Talon's product page now only shows a
+  PowerShell command for the free edition.
+
 ## [0.23.0] - 2026-12-25
 
 ### Added

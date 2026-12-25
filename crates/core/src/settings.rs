@@ -106,6 +106,16 @@ impl TalonSettings {
             .filter(|p| crate::talon::check_folder(p).is_ok())
             .or_else(|| crate::talon::find(&crate::talon::search_places(backup)))
     }
+
+    /// When [`locate`](Self::locate) finds nothing: says so if a Talon folder
+    /// is there but Windows Security took `Talon.exe` out of it.
+    pub fn removed(&self, backup: Option<&Path>) -> Option<String> {
+        let mut places = crate::talon::search_places(backup);
+        if let Some(dir) = self.path.as_deref().and_then(|p| Path::new(p).parent()) {
+            places.insert(0, (dir.to_path_buf(), 0));
+        }
+        crate::talon::removed(&places)
+    }
 }
 
 /// Items left out of the backup on purpose.

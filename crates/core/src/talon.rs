@@ -43,8 +43,9 @@ use crate::error::{Error, Result};
 use crate::job::{ItemKind, Preview, PreviewItem, Step, StepContext, StepReport};
 use crate::process;
 
-/// Talon's page, where the user downloads it.
-pub const PAGE: &str = "https://raventechnologiesgroup.com/talon";
+/// Where the user downloads Talon's zip (linked from Talon's README). The
+/// product page only shows a PowerShell command for the free edition.
+pub const PAGE: &str = "https://raventechnologiesgroup.com/download/?product=talon";
 
 /// The program's file name inside Talon's folder.
 pub const EXE: &str = "Talon.exe";
@@ -183,6 +184,14 @@ pub fn check_folder(exe: &Path) -> Result<()> {
 /// version information; Talon isn't started.
 pub fn check(exe: &Path) -> Result<Talon> {
     check_folder(exe)?;
+    // Windows Security may refuse to open the file before it removes it.
+    if let Err(e) = std::fs::File::open(exe)
+        && is_blocked(&e.to_string())
+    {
+        return Err(Error::msg(removed_message(
+            exe.parent().unwrap_or(Path::new(".")),
+        )));
+    }
     // `powershell_json` always answers with a list.
     let infos: Vec<VersionInfo> = process::powershell_json(&format!(
         "(Get-Item -LiteralPath {}).VersionInfo | Select-Object ProductName, CompanyName, ProductVersion",
@@ -217,6 +226,25 @@ const SEARCH_LIMIT: usize = 4000;
 
 /// The newest `Talon.exe` (with its presets next to it) in `places`.
 pub fn find(places: &[(PathBuf, usize)]) -> Option<PathBuf> {
+    search(places).0
+}
+
+/// What to say when Talon was unzipped but `Talon.exe` is gone: Windows
+/// Security tends to remove it. `None` when there is no Talon folder at all.
+pub fn removed(places: &[(PathBuf, usize)]) -> Option<String> {
+    search(places).1.map(|dir| removed_message(&dir))
+}
+
+fn removed_message(dir: &Path) -> String {
+    format!(
+        "Windows Security blocks or removed {EXE} in {}. Windows Security > Protection history shows why. NGplus doesn't add exceptions to Windows Security; the preset \"Like Talon\" does much of the same without it.",
+        dir.display()
+    )
+}
+
+/// The newest `Talon.exe`, and a Talon folder without one.
+fn search(places: &[(PathBuf, usize)]) -> (Option<PathBuf>, Option<PathBuf>) {
+    let mut without = None;
     let mut found: Vec<(PathBuf, Option<std::time::SystemTime>)> = Vec::new();
     let mut visited = 0;
     for (root, depth) in places {
@@ -225,6 +253,13 @@ pub fn find(places: &[(PathBuf, usize)]) -> Option<PathBuf> {
             visited += 1;
             if visited > SEARCH_LIMIT {
                 break;
+            }
+            let presets = ["standard", "standard-no-visual-changes"];
+            if without.is_none()
+                && !dir.join(EXE).exists()
+                && presets.iter().all(|p| preset_path(&dir, p).is_file())
+            {
+                without = Some(dir.clone());
             }
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
@@ -250,7 +285,7 @@ pub fn find(places: &[(PathBuf, usize)]) -> Option<PathBuf> {
         }
     }
     found.sort_by_key(|f| std::cmp::Reverse(f.1));
-    found.into_iter().next().map(|(p, _)| p)
+    (found.into_iter().next().map(|(p, _)| p), without)
 }
 
 fn preset_path(dir: &Path, preset: &str) -> PathBuf {
@@ -1372,6 +1407,13 @@ mod tests {
             std::fs::write(preset_path(&dir, p), STANDARD).unwrap();
         }
         assert_eq!(find(&[(root.clone(), 3)]), Some(dir.join(EXE)));
+        // Windows Security took the exe: say so instead of "not there".
+        std::fs::remove_file(dir.join(EXE)).unwrap();
+        assert_eq!(find(&[(root.clone(), 3)]), None);
+        let why = removed(&[(root.clone(), 3)]).unwrap();
+        assert!(why.contains("Windows Security") && why.contains("talon.dist"));
+        assert_eq!(removed(&[(bare.clone(), 3)]), None);
+        std::fs::write(dir.join(EXE), b"x").unwrap();
         // Too deep for the limit.
         assert_eq!(find(&[(root.clone(), 1)]), None);
         assert!(check_folder(&dir.join(EXE)).is_ok());
