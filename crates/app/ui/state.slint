@@ -106,6 +106,8 @@ export global JobState {
     in-out property <bool> close-asked;
     in-out property <bool> finished;
     in-out property <bool> cancelled;
+    // Not a single step worked.
+    in-out property <bool> failed;
     in-out property <bool> cancel-requested;
     in-out property <string> summary;
     in-out property <[ManualRow]> manual;

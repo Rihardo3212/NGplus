@@ -792,7 +792,7 @@ export component JobView inherits VerticalLayout {
             horizontal-stretch: 1;
             spacing: 6px;
             PageTitle {
-                text: JobState.running ? root.running-title : JobState.cancelled ? @tr("Stopped") : root.done-title;
+                text: JobState.running ? root.running-title : JobState.cancelled ? @tr("Stopped") : JobState.failed ? @tr("That didn't work") : root.done-title;
             }
 
             if root.subtitle != "": MutedText {

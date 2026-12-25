@@ -139,9 +139,10 @@ fn fit_chips(names: &[String], max: usize, budget: usize) -> usize {
     count
 }
 
-/// Lets long CamelCase names (registry values such as
-/// `DisableTailoredExperiencesWithDiagnosticData`) wrap: an invisible break
-/// point goes before each capital inside a word longer than 16 letters.
+/// Lets long names wrap (registry values such as
+/// `DisableTailoredExperiencesWithDiagnosticData`, paths and package names):
+/// in a word longer than 16 letters an invisible break point goes before each
+/// capital, after `_`, `.`, `\` and `/`, and after 24 letters without one.
 /// Without it such a word sets how narrow a column can get.
 pub fn soft_breaks(text: &str) -> String {
     const ZWSP: char = '\u{200B}';
@@ -154,12 +155,16 @@ pub fn soft_breaks(text: &str) -> String {
             out.push_str(word);
             continue;
         }
-        let mut prev_lower = false;
+        let mut prev = ' ';
+        let mut run = 0;
         for c in word.chars() {
-            if c.is_uppercase() && prev_lower {
+            let part_ends = matches!(prev, '_' | '.' | '\\' | '/') && c.is_alphanumeric();
+            if run > 0 && ((c.is_uppercase() && prev.is_lowercase()) || part_ends || run >= 24) {
                 out.push(ZWSP);
+                run = 0;
             }
-            prev_lower = c.is_lowercase();
+            prev = c;
+            run += 1;
             out.push(c);
         }
     }
@@ -186,6 +191,12 @@ mod tests {
             "AllowTelemetry",
             "short words stay"
         );
+        assert_eq!(
+            soft_breaks("Microsoft.OutlookForWindows_1.2026_x64").replace('\u{200B}', "|"),
+            "Microsoft.|Outlook|For|Windows_|1.|2026_|x64"
+        );
+        let no_break = soft_breaks(&"x".repeat(60));
+        assert!(no_break.split('\u{200B}').all(|p| p.len() <= 24));
     }
 
     #[test]

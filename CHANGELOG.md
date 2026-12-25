@@ -7,6 +7,27 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.23.2] - 2026-12-25
+
+Found by running the real Talon in the test VM.
+
+### Fixed
+- One failed step (a OneDrive file in use, winget not starting) makes Talon give up
+  on everything after it. NGplus now runs Talon again, with one more try for each
+  step that failed, and leaves out the OneDrive step once OneDrive is gone.
+- The Talon preview names the Store apps it removes from this PC. It and NGplus's
+  own "Like Talon" preset warn that Sticky Notes loses notes that aren't synced.
+- Debloat & Optimize and Talon always get a new restore point. Windows makes only one
+  a day by itself, so a second run on the same day relied on an older one.
+- Changes Talon couldn't make are listed under Problems, and the progress bar
+  follows Talon's phases instead of going to 95% right away.
+- When Talon stops part way, NGplus gives the real reason (for example that it
+  couldn't remove OneDrive) and says what to do next. The page said "Leaner and
+  faster, 100%" over a failed run; jobs where nothing worked now say so.
+- The Talon preview shows the names and descriptions of the settings changed by
+  WinUtil, which Talon uses, instead of short internal names.
+- Long file and package names no longer push a running step out of its card.
+
 ## [0.23.1] - 2026-12-25
 
 Found by trying the real Talon in the test VM.

@@ -128,6 +128,7 @@ id = "Microsoft.MicrosoftStickyNotes"
 name = "Sticky Notes"
 preset = "talon"
 store_id = "9NBLGGH4QGHW"
+warning = "notes that aren't synced with a Microsoft account are deleted with it, and undo can't bring them back. Copy the ones you need first"
 
 [[app]]
 id = "Microsoft.WindowsSoundRecorder"

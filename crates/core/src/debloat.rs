@@ -29,6 +29,9 @@ pub struct DebloatApp {
     /// winget IDs that install this same package.
     #[serde(default)]
     pub winget: Vec<String>,
+    /// What is lost with the app.
+    #[serde(default)]
+    pub warning: Option<String>,
 }
 
 impl DebloatApp {
@@ -461,7 +464,7 @@ impl Step for RemoveApps {
     fn preview(&mut self) -> Result<Preview> {
         let plan = self.plan()?;
         let mut count = 0;
-        let items = plan
+        let mut items: Vec<PreviewItem> = plan
             .iter()
             .map(|p| match p {
                 RemovePlan::Remove(a) => {
@@ -491,6 +494,15 @@ impl Step for RemoveApps {
                 ),
             })
             .collect();
+        // What gets lost comes first.
+        let lost = plan.iter().filter_map(|p| match p {
+            RemovePlan::Remove(a) => {
+                let warning = a.warning.as_ref()?;
+                Some(PreviewItem::new(ItemKind::Warning, &a.name, warning))
+            }
+            _ => None,
+        });
+        items.splice(0..0, lost.collect::<Vec<_>>());
         Ok(Preview {
             summary: format!("Remove {}", plural(count, "app")),
             items,
@@ -798,6 +810,22 @@ apps = ["Microsoft.WindowsStore"]
             c.find("MSTeams")
                 .unwrap()
                 .installed_by(&["Microsoft.Teams".into()])
+        );
+    }
+
+    #[test]
+    fn sticky_notes_warns_about_its_notes() {
+        const NOTES: &str = "Microsoft.MicrosoftStickyNotes";
+        let warned = |appx: FakeAppx| {
+            let mut step =
+                RemoveApps::with(vec![NOTES.into()], Box::new(appx), PathBuf::from("unused"));
+            let items = step.preview().unwrap().items;
+            items[0].kind == ItemKind::Warning
+        };
+        assert!(warned(FakeAppx::default().with(NOTES)));
+        assert!(
+            !warned(FakeAppx::default()),
+            "not installed: nothing to lose"
         );
     }
 

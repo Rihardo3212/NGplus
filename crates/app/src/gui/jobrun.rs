@@ -8,7 +8,7 @@ use std::time::Instant;
 use ngplus_core::job::{self, Event, JobLog, ManualItem, Step, StepResult};
 use slint::{CloseRequestResponse, ComponentHandle, SharedString};
 
-use super::util::{model, strings};
+use super::util::{model, soft_breaks, strings};
 use crate::{
     AfterState, AppWindow, BeforeState, DebloatState, HealthState, JobState, ManualRow, StepRow,
 };
@@ -33,6 +33,19 @@ impl Outcome {
                 .results
                 .iter()
                 .all(|r| matches!(r, Some(StepResult::Done(_))))
+    }
+
+    /// A step failed and none finished.
+    pub fn nothing_worked(&self) -> bool {
+        !self.cancelled
+            && self
+                .results
+                .iter()
+                .any(|r| matches!(r, Some(StepResult::Failed(_))))
+            && !self
+                .results
+                .iter()
+                .any(|r| matches!(r, Some(StepResult::Done(_))))
     }
 
     /// Everything that isn't done: steps that failed, never ran or were
@@ -155,7 +168,7 @@ fn apply(ui: &AppWindow, s: Snapshot) {
             .map(|(title, status, detail, progress)| StepRow {
                 title: title.as_str().into(),
                 status: (*status).into(),
-                detail: detail.as_str().into(),
+                detail: soft_breaks(detail).into(),
                 progress: *progress,
             })
             .collect(),
@@ -168,7 +181,7 @@ fn apply(ui: &AppWindow, s: Snapshot) {
             .iter()
             .map(|m| ManualRow {
                 name: m.name.as_str().into(),
-                detail: m.detail.as_str().into(),
+                detail: soft_breaks(&m.detail).into(),
                 url: m.url.clone().unwrap_or_default().into(),
             })
             .collect(),
@@ -206,9 +219,10 @@ fn took_text(seconds: u64) -> String {
 }
 
 /// The line on top of a finished job.
-fn summary_text(cancelled: bool, problems: usize) -> &'static str {
+fn summary_text(cancelled: bool, failed: bool, problems: usize) -> &'static str {
     match (cancelled, problems) {
         (true, _) => "Stopped. Steps that already finished were kept.",
+        _ if failed => "It stopped before it was finished. The reason is under Problems.",
         (_, 0) => "Everything finished.",
         (_, 1) => "Finished, with one problem.",
         _ => "Finished, with some problems.",
@@ -236,6 +250,7 @@ pub fn start(
     state.set_running(true);
     state.set_finished(false);
     state.set_cancelled(false);
+    state.set_failed(false);
     state.set_cancel_requested(false);
     state.set_summary(SharedString::new());
 
@@ -289,7 +304,10 @@ pub fn start(
                     snap.log = log_lines.iter().cloned().collect();
                 }
                 Event::StepFinished { index, result } => {
-                    fractions[index] = 1.0;
+                    // A failed step stays where it got to.
+                    if !matches!(result, StepResult::Failed(_)) {
+                        fractions[index] = 1.0;
+                    }
                     let (status, detail) = match &result {
                         StepResult::Done(report) => {
                             snap.manual.extend(report.manual.iter().cloned());
@@ -321,17 +339,23 @@ pub fn start(
         // Everything in the Problems list: failed steps and the problems
         // finished steps reported (an app that didn't install).
         let problems = snap.warnings.len();
-        let summary = summary_text(cancelled, problems);
         let elapsed = start.elapsed().as_secs();
         let outcome = Outcome { results, cancelled };
+        let failed = outcome.nothing_worked();
+        let summary = summary_text(cancelled, failed, problems);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             *CANCEL.lock().unwrap_or_else(|e| e.into_inner()) = None;
             let state = ui.global::<JobState>();
             state.set_running(false);
             state.set_finished(true);
             state.set_cancelled(cancelled);
+            state.set_failed(failed);
             state.set_cancel_requested(false);
-            state.set_overall(if cancelled { state.get_overall() } else { 1.0 });
+            state.set_overall(if cancelled || failed {
+                state.get_overall()
+            } else {
+                1.0
+            });
             state.set_close_asked(false);
             state.set_eta(took_text(elapsed).into());
             state.set_summary(summary.into());
@@ -377,6 +401,12 @@ mod tests {
             cancelled: false,
         };
         assert!(outcome.all_ok(), "the step itself finished");
+        assert!(!outcome.nothing_worked());
+        let failed = Outcome {
+            results: vec![Some(StepResult::Failed("in use".into()))],
+            cancelled: false,
+        };
+        assert!(failed.nothing_worked());
         assert_eq!(outcome.problems(), ["a.txt: in use"]);
 
         let stopped = Outcome {

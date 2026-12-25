@@ -35,12 +35,27 @@ impl Created {
 
 /// Turns System Restore on for the Windows drive (if it's off), then makes a
 /// restore point. Needs admin; runs in the elevated helper.
+///
+/// Windows skips a restore point when there is one from the last 24 hours,
+/// but that one can be from after other changes. The documented value
+/// `SystemRestorePointCreationFrequency` = 0 turns the limit off; it is only
+/// set while the point is made.
+/// <https://learn.microsoft.com/en-us/windows/win32/sr/calling-srsetrestorepoint>
 pub fn create(description: &str) -> Result<Created> {
     let script = format!(
         "$ErrorActionPreference = 'Stop'
          Enable-ComputerRestore -Drive \"$env:SystemDrive\\\"
          $before = Get-ComputerRestorePoint | Sort-Object SequenceNumber | Select-Object -Last 1
-         Checkpoint-Computer -Description {desc} -RestorePointType MODIFY_SETTINGS -WarningAction SilentlyContinue
+         $key = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore'
+         $limit = 'SystemRestorePointCreationFrequency'
+         $old = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).$limit
+         try {{
+             Set-ItemProperty -Path $key -Name $limit -Value 0 -Type DWord -ErrorAction SilentlyContinue
+             Checkpoint-Computer -Description {desc} -RestorePointType MODIFY_SETTINGS -WarningAction SilentlyContinue
+         }} finally {{
+             if ($null -eq $old) {{ Remove-ItemProperty -Path $key -Name $limit -ErrorAction SilentlyContinue }}
+             else {{ Set-ItemProperty -Path $key -Name $limit -Value $old -Type DWord -ErrorAction SilentlyContinue }}
+         }}
          $after = Get-ComputerRestorePoint | Sort-Object SequenceNumber | Select-Object -Last 1
          $new = [bool]($after -and (-not $before -or $after.SequenceNumber -ne $before.SequenceNumber))
          $when = ''

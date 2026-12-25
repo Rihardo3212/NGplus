@@ -382,6 +382,8 @@ pub struct Plan {
     pub new_steps: Vec<String>,
     /// The options NGplus took out because they are off limits.
     pub taken_out: Vec<String>,
+    /// OneDrive isn't installed, so its step is left out.
+    pub onedrive_gone: bool,
     /// The install plan file Talon gets.
     json: String,
 }
@@ -399,7 +401,11 @@ impl Plan {
 /// Makes the plan from a preset's text. It lists every step of the preset,
 /// on or off. Talon leaves out steps a plan doesn't list, so nothing runs
 /// that isn't in the preview, whatever a newer Talon adds.
-pub fn plan(preset_text: &str, opts: &TalonOptions) -> Result<Plan> {
+///
+/// `onedrive`: whether OneDrive is installed. Talon 2026.12 runs its
+/// uninstaller either way, and stops for good when that says there is nothing
+/// to remove.
+pub fn plan(preset_text: &str, opts: &TalonOptions, onedrive: bool) -> Result<Plan> {
     let preset: PresetFile = serde_json::from_str(preset_text.trim_start_matches('\u{feff}'))
         .map_err(|e| Error::parse("Talon preset", e))?;
     let mut plan = Plan::default();
@@ -408,6 +414,10 @@ pub fn plan(preset_text: &str, opts: &TalonOptions) -> Result<Plan> {
         let key = item.key.trim();
         let on = match rule(key) {
             Rule::Never => false,
+            Rule::Debloat if key == "uninstall-onedrive" && item.enabled && !onedrive => {
+                plan.onedrive_gone = true;
+                false
+            }
             Rule::Debloat => item.enabled,
             Rule::Look => opts.look && item.enabled,
             Rule::Edge => opts.remove_edge,
@@ -457,6 +467,9 @@ pub fn plan(preset_text: &str, opts: &TalonOptions) -> Result<Plan> {
         for list in groups.values_mut().filter_map(|v| v.as_array_mut()) {
             list.retain(|v| {
                 let Some(name) = v.as_str() else { return true };
+                if plan.onedrive_gone && name == "WPFTweaksRemoveOneDrive" {
+                    return false;
+                }
                 let blocked = off_limits(name);
                 let to = if blocked {
                     &mut plan.taken_out
@@ -491,7 +504,28 @@ pub fn plan(preset_text: &str, opts: &TalonOptions) -> Result<Plan> {
 fn read_plan(dir: &Path, opts: &TalonOptions) -> Result<Plan> {
     let preset = preset_path(dir, opts.preset());
     let text = std::fs::read_to_string(&preset).map_err(|e| Error::io("read", &preset, e))?;
-    plan(&text, opts)
+    plan(&text, opts, onedrive_installed())
+}
+
+/// Whether OneDrive is installed, for this user or for everyone. Looks where
+/// Talon looks.
+fn onedrive_installed() -> bool {
+    use crate::registry::{Hive, Registry, WinRegistry};
+    let folders = [
+        ("LOCALAPPDATA", r"Microsoft\OneDrive"),
+        ("ProgramW6432", "Microsoft OneDrive"),
+        ("ProgramFiles", "Microsoft OneDrive"),
+        ("ProgramFiles(x86)", "Microsoft OneDrive"),
+    ];
+    let program = folders.iter().any(|(var, dir)| {
+        std::env::var_os(var)
+            .is_some_and(|root| Path::new(&root).join(dir).join("OneDrive.exe").is_file())
+    });
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveSetup.exe";
+    program
+        || [Hive::CurrentUser, Hive::LocalMachine]
+            .into_iter()
+            .any(|hive| WinRegistry.key_exists(hive, key).unwrap_or(true))
 }
 
 /// Talon's command line.
@@ -510,8 +544,11 @@ pub struct Texts {
     steps: HashMap<String, (String, String)>,
     /// "disablebing" → "Disable Bing web search ..." (Win11Debloat)
     options: HashMap<String, String>,
-    /// "WPFTweaksActivity" → "Activity History - Disable" (WinUtil)
-    tweaks: HashMap<String, String>,
+    /// "WPFTweaksActivity" → ("Activity History - Disable", "Stops Windows
+    /// from ...") (WinUtil)
+    tweaks: HashMap<String, (String, String)>,
+    /// The apps on Win11Debloat's default list: (package name, app name).
+    apps: Vec<(String, String)>,
     /// Win11Debloat's telemetry option also changes Windows Security's
     /// sample submission.
     pub stops_samples: bool,
@@ -538,7 +575,11 @@ impl Texts {
             });
         if let Some(debloat) = debloat {
             let config = debloat.join("Config");
-            let translated = config.join("Languages").join("en-US").join("Features.json");
+            let english = config.join("Languages").join("en-US");
+            if let Some(v) = read_json(&config.join("Apps.json")) {
+                texts.add_apps(&v, read_json(&english.join("Apps.json")).as_ref());
+            }
+            let translated = english.join("Features.json");
             for file in [config.join("Features.json"), translated] {
                 if let Some(v) = read_json(&file) {
                     texts.add_options(&v);
@@ -563,6 +604,44 @@ impl Texts {
                     .insert(key.clone(), (text.to_string(), tip.to_string()));
             }
         }
+    }
+
+    /// `Apps` is a list; an app can have more than one ID. The names are in
+    /// the translations, by ID.
+    fn add_apps(&mut self, v: &serde_json::Value, names: Option<&serde_json::Value>) {
+        for app in v["Apps"].as_array().into_iter().flatten() {
+            if app["SelectedByDefault"] != true {
+                continue;
+            }
+            let ids: Vec<&str> = match &app["AppId"] {
+                serde_json::Value::Array(ids) => ids.iter().filter_map(|i| i.as_str()).collect(),
+                id => id.as_str().into_iter().collect(),
+            };
+            let name = ids
+                .iter()
+                .find_map(|id| names?.get(*id)?["FriendlyName"].as_str())
+                .or(app["FriendlyName"].as_str());
+            for id in ids.iter().filter(|id| !id.is_empty()) {
+                self.apps
+                    .push((id.to_string(), name.unwrap_or(id).to_string()));
+            }
+        }
+    }
+
+    /// The apps on the default list that are installed: (package, app name).
+    /// Win11Debloat takes every package with the ID in its name.
+    fn apps_to_remove(&self, installed: &[String]) -> Vec<(String, String)> {
+        let mut found: Vec<(String, String)> = Vec::new();
+        for (id, name) in &self.apps {
+            let id = id.to_lowercase();
+            if let Some(p) = installed.iter().find(|p| p.to_lowercase().contains(&id))
+                && !found.iter().any(|(_, n)| n == name)
+            {
+                found.push((p.clone(), name.clone()));
+            }
+        }
+        found.sort_by_key(|(_, name)| name.to_lowercase());
+        found
     }
 
     /// `Features` is a list with IDs, or (translations) names by ID.
@@ -592,13 +671,14 @@ impl Texts {
     /// WinUtil is one script with its catalogs inside:
     /// `$sync.configs.tweaks = @'` JSON `'@`.
     fn add_tweaks(&mut self, script: &str) {
-        let Some(start) = script.find("$sync.configs.tweaks") else {
-            return;
-        };
-        let rest = &script[start..];
-        let json = rest
-            .find("@'")
-            .map(|i| &rest[i + 2..])
+        // Functions above the catalog mention the same name without " = @'".
+        const NAME: &str = "$sync.configs.tweaks";
+        let json = script
+            .match_indices(NAME)
+            .find_map(|(i, _)| {
+                let rest = script[i + NAME.len()..].trim_start().strip_prefix('=')?;
+                rest.trim_start().strip_prefix("@'")
+            })
             .and_then(|r| r.find("\n'@").map(|end| &r[..end]));
         let Some(Ok(v)) = json.map(serde_json::from_str::<serde_json::Value>) else {
             return;
@@ -606,7 +686,9 @@ impl Texts {
         for (id, t) in v.as_object().into_iter().flatten() {
             let name = t["Content"].as_str().or(t["content"].as_str());
             if let Some(name) = name {
-                self.tweaks.insert(id.clone(), name.trim().to_string());
+                let about = t["Description"].as_str().unwrap_or("").trim();
+                self.tweaks
+                    .insert(id.clone(), (name.trim().to_string(), about.to_string()));
             }
         }
     }
@@ -635,11 +717,12 @@ impl Texts {
             .unwrap_or_else(|| spaced(id))
     }
 
-    fn tweak(&self, id: &str) -> String {
+    /// The name and description of one of WinUtil's tweaks.
+    fn tweak(&self, id: &str) -> (String, String) {
         self.tweaks
             .get(id)
             .cloned()
-            .unwrap_or_else(|| spaced(id.trim_start_matches("WPFTweaks")))
+            .unwrap_or_else(|| (spaced(id.trim_start_matches("WPFTweaks")), String::new()))
     }
 }
 
@@ -708,24 +791,48 @@ pub fn is_newer(latest: &str, have: &str) -> bool {
 pub fn log_message(line: &str) -> Option<(&str, &str)> {
     let start = line.find(" [")?;
     let rest = &line[start + 2..];
-    let level = &rest[..rest.find(']')?];
+    let mut level = &rest[..rest.find(']')?];
     if !matches!(level, "INFO" | "WARNING" | "ERROR" | "CRITICAL") {
         return None;
     }
-    let message = rest[rest.find("]: ")? + 3..].trim();
+    let mut message = rest[rest.find("]: ")? + 3..].trim();
+    // Output of the scripts Talon runs: "PCOMMAND STDOUT: [2026-12-25
+    // 18:26:34.707] [INFO] [Tweaks] Apply tweak ...".
+    if let Some((_, said)) = message.split_once(" STDOUT:") {
+        message = said.trim();
+        while let Some(rest) = message.strip_prefix('[') {
+            let Some((tag, rest)) = rest.split_once("] ") else {
+                break;
+            };
+            if tag == "ERROR" {
+                level = tag;
+            }
+            message = rest.trim();
+        }
+    }
     (!message.is_empty()).then_some((level, message))
 }
 
-/// What to show when Talon stops with an error: its last error message, or
-/// the last thing it printed.
+/// What to show when Talon stops with an error: its last error message that
+/// says more than "stopped" or "step failed", or the last thing it printed.
 pub fn error_line(lines: &[String]) -> Option<String> {
-    lines
-        .iter()
-        .rev()
-        .find_map(|l| match log_message(l) {
+    let errors = || {
+        lines.iter().rev().filter_map(|l| match log_message(l) {
             Some(("ERROR" | "CRITICAL", m)) => Some(m.to_string()),
             _ => None,
         })
+    };
+    errors()
+        .find(|m| {
+            ![
+                "Installation stopped",
+                "Debloat step ",
+                "Failed to execute ",
+            ]
+            .iter()
+            .any(|p| m.starts_with(p))
+        })
+        .or_else(|| errors().next())
         .or_else(|| {
             lines
                 .iter()
@@ -744,8 +851,48 @@ pub fn run(
     mut on_line: impl FnMut(&str),
 ) -> Result<String> {
     let talon = check(exe)?;
+    // One failed step (a OneDrive file in use, winget not starting) makes
+    // Talon give up on everything after it. Most of these work the second
+    // time, and the new plan leaves OneDrive out if it's gone by now. So
+    // every step gets a second try, but not a third.
+    let mut tried: Vec<String> = Vec::new();
+    loop {
+        let plan = read_plan(talon.dir(), opts)?;
+        let mut failed = None;
+        let result = run_plan(&talon, &plan, cancel, &mut |line| {
+            if let Some(step) = failed_step(line) {
+                failed = Some(step.to_string());
+            }
+            on_line(line);
+        });
+        match failed {
+            Some(step)
+                if result.is_err() && !tried.contains(&step) && !cancel.load(Ordering::SeqCst) =>
+            {
+                tracing::info!("Talon's step {step} failed; running Talon again");
+                tried.push(step);
+            }
+            _ => return result,
+        }
+    }
+}
+
+/// The step that failed, when this line says so.
+fn failed_step(line: &str) -> Option<&str> {
+    match log_message(line)? {
+        ("ERROR", m) => m.strip_prefix("Debloat step ")?.strip_suffix(" failed"),
+        _ => None,
+    }
+}
+
+/// Runs Talon once with a plan.
+fn run_plan(
+    talon: &Talon,
+    plan: &Plan,
+    cancel: &AtomicBool,
+    on_line: &mut impl FnMut(&str),
+) -> Result<String> {
     let dir = talon.dir().to_path_buf();
-    let plan = read_plan(&dir, opts)?;
     let config = std::env::temp_dir().join("ngplus-talon-plan.json");
     std::fs::write(&config, &plan.json).map_err(|e| Error::io("write", &config, e))?;
 
@@ -753,7 +900,7 @@ pub fn run(
     cmd.args(args(&config)).current_dir(&dir);
     let mut tail: VecDeque<String> = VecDeque::new();
     let result = process::run_streaming(cmd, cancel, |line| {
-        if tail.len() == 40 {
+        if tail.len() == 200 {
             tail.pop_front();
         }
         tail.push_back(line.to_string());
@@ -775,8 +922,12 @@ pub fn run(
     let lines: Vec<String> = tail.into_iter().collect();
     let why = error_line(&lines).unwrap_or_else(|| "no message".into());
     Err(Error::msg(format!(
-        "Talon stopped with an error (exit code {}): {why}. Its log is {}.",
-        out.code.map_or("none".into(), |c| c.to_string()),
+        "Talon stopped part way: {}. What it did before that stays. Restart and run Talon again, or go back with the restore point made before it. Its log is {}.",
+        // Without PowerShell's "At line:8 char:7".
+        why.split("At line:")
+            .next()
+            .unwrap_or(&why)
+            .trim_end_matches(['.', ':', ' ']),
         dir.join(LOG).display()
     )))
 }
@@ -853,6 +1004,7 @@ pub fn preview_items(
     opts: &TalonOptions,
     plan: &Plan,
     texts: &Texts,
+    installed: &[String],
 ) -> Vec<PreviewItem> {
     let item = |kind, label: &str, detail: &str| PreviewItem::new(kind, label, detail);
     let mut items = vec![
@@ -874,14 +1026,27 @@ pub fn preview_items(
         .admin(true),
     ];
     if plan.runs("debloat-windows-phase-two") && plan.has_option("-RemoveApps") {
-        items.push(
-            item(
-                ItemKind::Remove,
-                "Preinstalled Store apps",
-                "the ones on Win11Debloat's default list; they can be installed again from the Store",
+        let apps = texts.apps_to_remove(installed);
+        let detail = if apps.is_empty() {
+            "the ones on Win11Debloat's default list; they can be installed again from the Store"
+                .to_string()
+        } else {
+            let names: Vec<&str> = apps.iter().map(|(_, n)| n.as_str()).collect();
+            format!(
+                "{}. They can be installed again from the Store",
+                names.join(", ")
             )
-            .admin(true),
+        };
+        items.push(
+            PreviewItem::new(ItemKind::Remove, "Preinstalled Store apps", detail).admin(true),
         );
+        if apps.iter().any(|(p, _)| p.contains("MicrosoftStickyNotes")) {
+            items.push(item(
+                ItemKind::Warning,
+                "Sticky Notes goes with its notes",
+                "notes that aren't synced with a Microsoft account are deleted. Copy the ones you need first",
+            ));
+        }
     }
     for key in &plan.steps {
         // The two debloat phases are listed option by option below.
@@ -906,6 +1071,13 @@ pub fn preview_items(
             _ => (ItemKind::Change, tip),
         };
         items.push(PreviewItem::new(kind, name, detail).admin(true));
+    }
+    if plan.onedrive_gone {
+        items.push(item(
+            ItemKind::Info,
+            "OneDrive",
+            "already removed, so Talon's step for it is left out. Talon would stop there",
+        ));
     }
     if plan.runs("debloat-windows-phase-two") {
         for arg in &plan.debloat {
@@ -937,14 +1109,13 @@ pub fn preview_items(
     }
     if plan.runs("debloat-windows-phase-one") {
         for id in &plan.winutil {
-            items.push(
-                PreviewItem::new(
-                    ItemKind::Change,
-                    texts.tweak(id),
-                    "by WinUtil, which Talon uses",
-                )
-                .admin(true),
-            );
+            let (name, about) = texts.tweak(id);
+            let about = if about.is_empty() {
+                "by WinUtil, which Talon uses".to_string()
+            } else {
+                format!("{about} (WinUtil)")
+            };
+            items.push(PreviewItem::new(ItemKind::Change, name, about).admin(true));
         }
     }
     if opts.keep_xbox {
@@ -991,7 +1162,7 @@ pub fn preview_items(
         ItemKind::Info,
         "Takes a while",
         format!(
-            "often 10 to 30 minutes. Talon's log is {}",
+            "from a few minutes to half an hour. Talon's log is {}",
             talon.dir().join(LOG).display()
         ),
     ));
@@ -1015,6 +1186,12 @@ impl Step for TalonStep {
                 &self.opts,
                 &read_plan(talon.dir(), &self.opts)?,
                 &Texts::read(talon.dir()),
+                // Without the list the preview is less exact, not wrong.
+                &crate::debloat::Appx::installed(&crate::debloat::WinAppx)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.name)
+                    .collect::<Vec<_>>(),
             ),
         })
     }
@@ -1043,27 +1220,87 @@ impl Step for TalonStep {
 
         ctx.progress(
             0.05,
-            format!("Running {} (often 10 to 30 minutes)…", talon.describe()),
+            format!("Running {} (up to half an hour)…", talon.describe()),
         );
+        let mut watch = Watch::default();
         let summary = if crate::elevate::is_elevated() {
             run(&talon.exe, &self.opts, ctx.cancel_flag(), |line| {
                 if let Some((_, m)) = log_message(line) {
                     ctx.log(format!("Talon: {m}"));
+                    ctx.progress(watch.see(m), short(m));
                 }
             })?
         } else {
-            self.run_in_helper(&talon, ctx)?
+            self.run_in_helper(&talon, ctx, &mut watch)?
         };
         ctx.progress(1.0, "Done");
         let mut report = StepReport::new(summary);
         report.reboot_needed = true;
+        report.warnings = watch.failed;
         Ok(report)
+    }
+}
+
+const ONEDRIVE_FILES: &str =
+    "OneDrive is removed, but some of its files were in use and are still there";
+
+/// Follows Talon's messages: how far along it is, and what it couldn't do.
+struct Watch {
+    shown: f32,
+    /// Where the phase that runs now ends.
+    until: f32,
+    /// Win11Debloat's change that runs now.
+    change: String,
+    failed: Vec<String>,
+}
+
+impl Default for Watch {
+    fn default() -> Self {
+        Watch {
+            shown: 0.05,
+            until: 0.25,
+            change: String::new(),
+            failed: Vec::new(),
+        }
+    }
+}
+
+impl Watch {
+    /// Takes in a message and gives the progress, 0 to 1.
+    fn see(&mut self, message: &str) -> f32 {
+        // Talon doesn't say how far along it is, so each of its phases has a
+        // part of the bar, and every message goes a bit further into it.
+        if message.starts_with("Debloating Windows phase one") {
+            (self.shown, self.until) = (0.25, 0.6);
+        } else if message.starts_with("Debloating Windows phase two") {
+            (self.shown, self.until) = (0.6, 0.95);
+        } else {
+            self.shown += (self.until - self.shown) * 0.02;
+        }
+        if let Some(change) = message.strip_prefix("> ") {
+            self.change = change.trim_end_matches(['.', '…']).to_string();
+        } else if message.starts_with("WARNING: Failed") && !self.change.is_empty() {
+            self.add(format!("Talon couldn't do this: {}", self.change));
+        } else if message.contains("feature change(s) failed") && self.failed.is_empty() {
+            self.add("Talon couldn't make all of its changes".into());
+        } else if message.starts_with("Could not completely remove OneDrive") {
+            self.add(ONEDRIVE_FILES.into());
+        } else if message.starts_with("OneDrive removal completed") {
+            self.failed.retain(|f| f != ONEDRIVE_FILES);
+        }
+        self.shown
+    }
+
+    fn add(&mut self, problem: String) {
+        if !self.failed.contains(&problem) {
+            self.failed.push(problem);
+        }
     }
 }
 
 impl TalonStep {
     /// Runs Talon in the admin helper and shows its log as it goes.
-    fn run_in_helper(&self, talon: &Talon, ctx: &StepContext) -> Result<String> {
+    fn run_in_helper(&self, talon: &Talon, ctx: &StepContext, watch: &mut Watch) -> Result<String> {
         let journal = crate::tweaks::Journal::default_path()?;
         let action = crate::elevate::Action::RunTalon {
             exe: talon.exe.clone(),
@@ -1072,16 +1309,11 @@ impl TalonStep {
         let cancel = ctx.cancel_flag();
         let done = AtomicBool::new(false);
         let mut tail = LogTail::new(talon.dir().join(LOG));
-        let mut shown = 0.05f32;
         let mut show = |lines: Vec<String>| {
             for line in lines {
-                if let Some((level, m)) = log_message(&line) {
+                if let Some((_, m)) = log_message(&line) {
                     ctx.log(format!("Talon: {m}"));
-                    if level == "INFO" {
-                        // Talon doesn't say how far along it is: creep on.
-                        shown = (shown + 0.01).min(0.95);
-                        ctx.progress(shown, short(m));
-                    }
+                    ctx.progress(watch.see(m), short(m));
                 }
             }
         };
@@ -1160,7 +1392,7 @@ mod tests {
     }"#;
 
     fn planned(opts: TalonOptions) -> (Plan, serde_json::Value) {
-        let plan = plan(STANDARD, &opts).unwrap();
+        let plan = plan(STANDARD, &opts, true).unwrap();
         let json = serde_json::from_str(&plan.json).unwrap();
         (plan, json)
     }
@@ -1254,7 +1486,7 @@ mod tests {
 
     #[test]
     fn plan_needs_a_real_preset() {
-        let bad = |text: &str| plan(text, &TalonOptions::default()).is_err();
+        let bad = |text: &str| plan(text, &TalonOptions::default(), true).is_err();
         assert!(bad("{}"));
         assert!(bad("not json"));
         assert!(bad(
@@ -1264,6 +1496,52 @@ mod tests {
             r#"{"items": [{"key": "debloat-windows-phase-two", "enabled": true}],
                 "winutil_config": {"WPFTweaks": []}, "win11debloat_args": " -Silent "}"#
         ));
+    }
+
+    #[test]
+    fn watch_follows_the_phases_and_notes_failures() {
+        let mut watch = Watch::default();
+        for _ in 0..200 {
+            assert!(watch.see("Removing something") < 0.25);
+        }
+        assert_eq!(watch.see("Debloating Windows phase one (WinUtil)..."), 0.25);
+        assert!(watch.see("Apply tweak: WPFTweaksServices") < 0.6);
+        assert_eq!(
+            watch.see("Debloating Windows phase two (Win11Debloat)..."),
+            0.6
+        );
+        watch.see("> Disabling Microsoft Store search suggestions for user tester...");
+        watch.see("WARNING: Failed to restrict ACL for store database");
+        watch.see("> Disabling Windows Recall...");
+        watch.see("WARNING: 1 feature change(s) failed. See output above for details.");
+        assert_eq!(
+            watch.failed,
+            [
+                "Talon couldn't do this: Disabling Microsoft Store search suggestions for user tester"
+            ]
+        );
+        for _ in 0..500 {
+            assert!(watch.see("Removing something") <= 0.95);
+        }
+    }
+
+    #[test]
+    fn onedrive_step_only_runs_with_onedrive() {
+        let opts = TalonOptions::default();
+        let there = plan(STANDARD, &opts, true).unwrap();
+        assert!(there.runs("uninstall-onedrive") && !there.onedrive_gone);
+        let gone = plan(STANDARD, &opts, false).unwrap();
+        assert!(!gone.runs("uninstall-onedrive") && gone.onedrive_gone);
+        assert!(gone.runs("uninstall-outlook") && gone.runs("debloat-windows-phase-two"));
+        assert!(!gone.json.contains("WPFTweaksRemoveOneDrive"));
+        let json: serde_json::Value = serde_json::from_str(&gone.json).unwrap();
+        let step = json["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["key"] == "uninstall-onedrive")
+            .unwrap();
+        assert_eq!(step["enabled"], false, "listed, but off");
     }
 
     #[test]
@@ -1309,7 +1587,7 @@ mod tests {
         std::fs::write(regfile, reg).unwrap();
         write(
             "external_scripts/winutil.ps1",
-            "$x = 1\r\n$sync.configs.tweaks = @'\r\n{\"WPFTweaksActivity\": {\"Content\": \"Activity History - Disable\"}}\r\n'@\r\n",
+            "$x = $sync.configs.tweaks.$name.registry\r\n$y = @'\r\n{}\r\n'@\r\n$sync.configs.tweaks = @'\r\n{\"WPFTweaksActivity\": {\"Content\": \"Activity History - Disable\", \"Description\": \"Stops uploads.\"}}\r\n'@\r\n",
         );
 
         let t = Texts::read(dir.path());
@@ -1318,9 +1596,12 @@ mod tests {
         assert_eq!(t.option("-DisableBing"), "Disable Bing");
         assert_eq!(t.option("-Old"), "Kept");
         assert_eq!(t.option("-DisableEdgeAds"), "Disable Edge Ads");
-        assert_eq!(t.tweak("WPFTweaksActivity"), "Activity History - Disable");
         assert_eq!(
-            t.tweak("WPFTweaksDisableStoreSearch"),
+            t.tweak("WPFTweaksActivity"),
+            ("Activity History - Disable".into(), "Stops uploads.".into())
+        );
+        assert_eq!(
+            t.tweak("WPFTweaksDisableStoreSearch").0,
             "Disable Store Search"
         );
         assert!(t.stops_samples);
@@ -1371,6 +1652,11 @@ mod tests {
             log_message(line),
             Some(("INFO", "Executing ChrisTitusTech WinUtil"))
         );
+        let script = "2026-12-25 18:26:34 [INFO] root util.run:9 [pid:1]: PCOMMAND STDOUT: [2026-12-25 18:26:34.711] [INFO] [Tweaks] Apply tweak: WPFTweaksWindowsAI";
+        assert_eq!(
+            log_message(script),
+            Some(("INFO", "Apply tweak: WPFTweaksWindowsAI"))
+        );
         let debug = "2026-12-17 10:00:00 [DEBUG] root a.b:1 [pid:1]: detail";
         assert_eq!(log_message(debug), None);
         assert_eq!(log_message("Hello, World!"), None);
@@ -1385,6 +1671,40 @@ mod tests {
         assert_eq!(
             error_line(&lines).as_deref(),
             Some("Windows 11 is required")
+        );
+        // As Talon 2026.12.20.19 wrote it when a OneDrive file was in use.
+        let onedrive: Vec<String> = [
+            "2026-12-25 18:07:54 [ERROR] root a.b:30 [pid:1]: OneDrive removal failed",
+            "2026-12-25 18:07:54 [ERROR] root a.b:197 [pid:1]: Could not completely remove OneDrive.",
+            "RuntimeError: Some OneDrive removal operations failed:",
+            "2026-12-25 18:07:54 [ERROR] root a.b:587 [pid:1]: Debloat step uninstall-onedrive failed",
+            "2026-12-25 18:07:54 [ERROR] root a.b:617 [pid:1]: Installation stopped with exit code 1",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            error_line(&onedrive).as_deref(),
+            Some("Could not completely remove OneDrive.")
+        );
+        let failed: Vec<&str> = onedrive.iter().filter_map(|l| failed_step(l)).collect();
+        assert_eq!(failed, ["uninstall-onedrive"]);
+        // WinUtil's own error says more than Talon's.
+        let winutil: Vec<String> = [
+            "2026-12-25 18:57:23 [INFO] root a.b:44 [pid:1]: PCOMMAND STDOUT: [2026-12-25 18:57:23.797] [ERROR] [Script] Program 'winget.exe' failed to run",
+            "2026-12-25 18:57:24 [INFO] root a.b:44 [pid:1]: PCOMMAND STDOUT:",
+            "2026-12-25 18:57:25 [ERROR] root a.b:9 [pid:1]: Failed to execute ChrisTitusTech WinUtil:",
+            "2026-12-25 18:57:25 [ERROR] root a.b:587 [pid:1]: Debloat step debloat-windows-phase-one failed",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(log_message(&winutil[1]), None);
+        assert_eq!(
+            error_line(&winutil).as_deref(),
+            Some("Program 'winget.exe' failed to run")
+        );
+        assert_eq!(
+            error_line(&onedrive[3..]).as_deref(),
+            Some("Installation stopped with exit code 1")
         );
         let plain = vec!["Invalid argument 'x'".to_string(), "---".to_string()];
         assert_eq!(error_line(&plain).as_deref(), Some("Invalid argument 'x'"));
@@ -1444,12 +1764,37 @@ mod tests {
             exe: PathBuf::from(r"D:\Talon\Talon.exe"),
             version: "2026.12.20.19".into(),
         };
-        let texts = Texts {
+        let mut texts = Texts {
             stops_samples: true,
             ..Default::default()
         };
+        // As Win11Debloat in Talon 2026.12.20.19 has it.
+        let apps = serde_json::json!({"Apps": [
+            {"AppId": "Microsoft.MicrosoftStickyNotes", "SelectedByDefault": true},
+            {"AppId": ["Microsoft.PCManager", "Microsoft.MicrosoftPCManager"], "SelectedByDefault": true},
+            {"AppId": "Microsoft.WindowsCalculator", "SelectedByDefault": false},
+        ]});
+        let names = serde_json::json!({
+            "Microsoft.MicrosoftStickyNotes": {"FriendlyName": "Sticky Notes"},
+            "Microsoft.PCManager": {"FriendlyName": "PC Manager"},
+        });
+        texts.add_apps(&apps, Some(&names));
+        let installed = [
+            "Microsoft.WindowsCalculator",
+            "Microsoft.MicrosoftStickyNotes",
+            "Microsoft.MicrosoftPCManager",
+        ]
+        .map(String::from);
+        let found: Vec<String> = texts
+            .apps_to_remove(&installed)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+        assert_eq!(found, ["PC Manager", "Sticky Notes"]);
         let show = |opts: TalonOptions| {
-            preview_items(&talon, &opts, &plan(STANDARD, &opts).unwrap(), &texts)
+            let plan = plan(STANDARD, &opts, true).unwrap();
+            let installed = ["Microsoft.MicrosoftStickyNotes".to_string()];
+            preview_items(&talon, &opts, &plan, &texts, &installed)
         };
         let items = show(TalonOptions::default());
         assert_eq!(items[0].kind, ItemKind::Warning);
@@ -1471,6 +1816,12 @@ mod tests {
             ItemKind::Warning
         );
         assert!(find("Left alone").detail.contains("Windows Update"));
+        let store_apps = find("Preinstalled Store apps");
+        assert!(store_apps.detail.starts_with("Sticky Notes. "));
+        assert_eq!(
+            find("Sticky Notes goes with its notes").kind,
+            ItemKind::Warning
+        );
         assert!(
             find("Taken out of Talon's preset")
                 .detail

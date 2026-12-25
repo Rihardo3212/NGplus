@@ -92,7 +92,7 @@ download is checked against its SHA-256 checksum before the exe is replaced.
 | 16 | Remove the old Windows (`C:\Windows.old`) after a restore, only if everything worked | ✅ Done (v0.18.0), VM tested |
 | 17 | Run Talon (an outside debloater) from Debloat & Optimize and Restore, after a restore point | ✅ Done (v0.19.0), finding Talon fixed and VM tested (v0.19.1) |
 | 18 | New design around the reset (Back up → Reset Windows → Restore), light and dark, safer jobs and previews | ✅ Done (v0.21.0), VM tested |
-| 19 | "Like Talon" preset with undo; NGplus or Talon as a choice, and new Talon versions work without a new NGplus | ✅ Done (v0.23.0), preset VM tested |
+| 19 | "Like Talon" preset with undo; NGplus or Talon as a choice, and new Talon versions work without a new NGplus | ✅ Done (v0.23.0), preset VM tested; the real Talon tested in v0.23.2 |
 
 The full design is in [PLAN.md](PLAN.md). Screen mockups are in [design/](design/).
 
@@ -182,7 +182,11 @@ About Talon itself:
   have, and says when a newer one is out. Steps it doesn't know yet are off until you tick them;
   the preview lists everything that runs.
 - **NGplus can't undo Talon.** A restore point is made right before it, and Talon doesn't run
-  without one. Talon is never part of *Undo all*.
+  without one. Talon is never part of *Undo all*. In the test VM the restore point brought
+  back everything Talon had changed, the removed apps and OneDrive included.
+- **Tested with the real Talon** 2026.12.20.19 in a VM on 2026-12-25, with an exception for its
+  folder in that VM's Windows Security. When one step fails (a OneDrive file in use, for
+  example) Talon gives up on the steps after it; NGplus then runs Talon again.
 - **What runs** follows Talon's own presets from its folder: "Standard (No Visual Changes)", or
   "Standard" if you tick Talon's look changes. NGplus always turns off Talon's Windows Update
   step (it delays feature updates by a year and leaves out drivers), its wallpaper, browser and
