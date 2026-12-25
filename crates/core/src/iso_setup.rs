@@ -47,6 +47,10 @@ pub const KEPT_NAME: &str = "Unattend (before NGplus).xml";
 /// What versions called NewGame+ (before 0.20.0) renamed it to.
 const LEGACY_KEPT_NAME: &str = "Unattend (before NewGame+).xml";
 
+/// In NGplus's answer file when NGplus paused BitLocker for it, so removing
+/// the file knows to end the pause (and leaves one the user made alone).
+const PAUSED_MARK: &str = "BitLocker was paused by NGplus for this reset.";
+
 fn kept_in(dir: &Path) -> PathBuf {
     usb::kept_file(dir, KEPT_NAME, LEGACY_KEPT_NAME)
 }
@@ -117,15 +121,17 @@ pub struct AnswerState {
     pub kept: bool,
     /// An `Autounattend.xml` is there (setup would read it too).
     pub other_auto: bool,
+    /// NGplus paused BitLocker when it wrote the file.
+    pub paused_bitlocker: bool,
 }
 
 impl AnswerState {
     pub fn read(dir: &Path) -> AnswerState {
         let answer = dir.join(ANSWER_NAME);
-        let ours = std::fs::read_to_string(&answer)
-            .map(|t| usb::is_marked(&t))
-            .ok();
+        let text = std::fs::read_to_string(&answer).ok();
+        let ours = text.as_deref().map(usb::is_marked);
         AnswerState {
+            paused_bitlocker: ours == Some(true) && text.is_some_and(|t| t.contains(PAUSED_MARK)),
             ours: ours == Some(true),
             other: answer.is_file() && ours != Some(true),
             kept: kept_in(dir).is_file(),
@@ -172,8 +178,9 @@ fn io<'a>(action: &'static str, path: &'a Path) -> impl FnOnce(std::io::Error) -
 }
 
 /// Writes the answer file for `account` into `dir`, renaming one that is
-/// already there and not ours. Returns what it did.
-pub fn write_answer(dir: &Path, account: &str) -> Result<String> {
+/// already there and not ours. `paused_bitlocker` notes in the file that
+/// NGplus pauses BitLocker for it. Returns what it did.
+pub fn write_answer(dir: &Path, account: &str, paused_bitlocker: bool) -> Result<String> {
     let account = usb::check_account_name(account).map_err(Error::Message)?;
     let state = AnswerState::read(dir);
     if let Some(why) = state.blocked(dir) {
@@ -181,13 +188,12 @@ pub fn write_answer(dir: &Path, account: &str) -> Result<String> {
     }
     std::fs::create_dir_all(dir).map_err(io("create", dir))?;
     let answer = dir.join(ANSWER_NAME);
-    usb::place_answer(
-        dir,
-        ANSWER_NAME,
-        state.other,
-        KEPT_NAME,
-        &usb::answer_file(&account),
-    )?;
+    let mut text = usb::answer_file(&account);
+    // Written a second time: the first pause may still be on.
+    if paused_bitlocker || state.paused_bitlocker {
+        text = text.replacen(usb::MARKER, &format!("{PAUSED_MARK}\n  {}", usb::MARKER), 1);
+    }
+    usb::place_answer(dir, ANSWER_NAME, state.other, KEPT_NAME, &text)?;
     let mut done = String::new();
     if state.other {
         done.push_str(&format!(
@@ -226,6 +232,61 @@ pub fn remove_answer(dir: &Path) -> Result<String> {
     })
 }
 
+/// What the admin helper does for this page: writes the answer file and
+/// pauses BitLocker if asked, or (`None`) removes the file and ends a pause
+/// NGplus made. Returns what it did.
+pub(crate) fn apply_as_admin(account: Option<&str>, pause_bitlocker: bool) -> Result<String> {
+    let dir = answer_dir();
+    let drive = crate::paths::windows_drive();
+    let Some(account) = account else {
+        let paused = AnswerState::read(&dir).paused_bitlocker;
+        let mut done = remove_answer(&dir)?;
+        if paused && crate::system::bitlocker_paused() {
+            done.push_str(&match crate::system::pause_bitlocker(false) {
+                Ok(()) => format!("; turned BitLocker on {drive} on again"),
+                Err(e) => format!("; BitLocker on {drive} is still paused: {e}"),
+            });
+        }
+        return Ok(done);
+    };
+    let mut done = write_answer(&dir, account, pause_bitlocker)?;
+    if pause_bitlocker {
+        crate::system::pause_bitlocker(true).map_err(|e| {
+            Error::Message(format!(
+                "BitLocker on {drive} couldn't be paused, so setup wasn't started: {e}. \
+                 The answer file is in place; use Remove the answer file to take it away."
+            ))
+        })?;
+        done.push_str(&format!("; paused BitLocker on {drive}"));
+    }
+    Ok(done)
+}
+
+/// Mounted ISOs with Windows setup on them. Windows refuses to end a
+/// BitLocker pause while such a disc is in.
+fn mounted_setup_isos() -> Vec<SetupMedia> {
+    let mut found = find_setup_media(&crate::system::list_drives_and_discs().unwrap_or_default());
+    found.retain(|m| m.disc);
+    found
+}
+
+/// Ejects a mounted ISO; the file itself stays. Fails for a real DVD.
+fn eject(iso: &SetupMedia) -> Result<()> {
+    let letter = iso.letter.trim_end_matches(':');
+    let out = crate::process::powershell(&format!(
+        "$ErrorActionPreference = 'Stop'
+         Get-Volume -DriveLetter {} | Get-DiskImage | Dismount-DiskImage | Out-Null",
+        crate::process::ps_quote(letter)
+    ))?;
+    if out.success() {
+        Ok(())
+    } else {
+        Err(Error::msg(
+            crate::process::first_line(&out.stderr).unwrap_or("could not eject it"),
+        ))
+    }
+}
+
 /// How the answer file gets written.
 #[derive(Debug, Clone)]
 enum Writer {
@@ -244,19 +305,22 @@ impl Writer {
         }
     }
 
-    /// `Some(account)` writes the answer file, `None` removes it.
-    fn apply(&self, account: Option<&str>) -> Result<String> {
-        let direct = |dir: &Path| match account {
-            Some(a) => write_answer(dir, a),
-            None => remove_answer(dir),
-        };
+    /// `Some(account)` writes the answer file (and pauses BitLocker if
+    /// asked), `None` removes it.
+    fn apply(&self, account: Option<&str>, pause_bitlocker: bool) -> Result<String> {
         match self {
-            Writer::Direct(dir) => direct(dir),
-            Writer::Admin if crate::elevate::is_elevated() => direct(&answer_dir()),
+            Writer::Direct(dir) => match account {
+                Some(a) => write_answer(dir, a, pause_bitlocker),
+                None => remove_answer(dir),
+            },
+            Writer::Admin if crate::elevate::is_elevated() => {
+                apply_as_admin(account, pause_bitlocker)
+            }
             Writer::Admin => {
                 let journal = crate::tweaks::Journal::default_path()?;
                 let action = crate::elevate::Action::SetupAnswerFile {
                     account: account.map(str::to_string),
+                    pause_bitlocker,
                 };
                 let result = crate::elevate::run_elevated(vec![action], &journal)?;
                 let r = result
@@ -321,6 +385,7 @@ pub struct IsoSetupStep {
     exe: PathBuf,
     copy_to: Option<PathBuf>,
     account: String,
+    pause_bitlocker: bool,
     writer: Writer,
     /// Starts setup.exe (first) with the answer file (second).
     launch: fn(&Path, &Path) -> Result<()>,
@@ -342,9 +407,17 @@ impl IsoSetupStep {
             exe: exe.into(),
             copy_to,
             account: account.trim().to_string(),
+            pause_bitlocker: false,
             writer: Writer::Admin,
             launch: start_setup,
         }
+    }
+
+    /// Also pause BitLocker on the Windows drive when it is on there (the
+    /// user's choice; off by default).
+    pub fn pause_bitlocker(mut self, pause: bool) -> Self {
+        self.pause_bitlocker = pause;
+        self
     }
 
     /// Writes into `dir` instead of [`answer_dir`] and starts `launch`
@@ -427,15 +500,25 @@ impl IsoSetupStep {
     }
 }
 
-/// What to do when BitLocker is active on the Windows drive. NGplus doesn't
-/// pause it itself: that lowers the PC's protection, so it is the user's call.
-fn pause_bitlocker(drive: &str) -> PreviewItem {
+/// What happens to (or is needed for) an active BitLocker on the Windows
+/// drive. NGplus only pauses it when asked: that lowers the PC's protection.
+fn bitlocker_item(drive: &str, pause: bool) -> PreviewItem {
+    if pause {
+        return PreviewItem::new(
+            ItemKind::Change,
+            format!("BitLocker on {drive} is paused"),
+            "setup can't install there while it is on. Nothing is decrypted, but the drive \
+             isn't protected until the next restart or until you use Remove the answer file. \
+             Check in the new Windows that it is on again",
+        )
+        .admin(true);
+    }
     PreviewItem::new(
         ItemKind::Warning,
         format!("Pause BitLocker on {drive} first"),
         format!(
-            "it is encrypted, and setup can't install there while BitLocker is on. \
-             Right-click Start, open Terminal (Admin) and run \
+            "it is encrypted, and setup can't install there while BitLocker is on. NGplus \
+             can do it: go back and tick Pause BitLocker (--pause-bitlocker). Or right-click Start, open Terminal (Admin) and run \
              \"manage-bde -protectors -disable {drive}\". Nothing is decrypted, and it turns \
              on again at the next restart if you don't reinstall"
         ),
@@ -515,7 +598,7 @@ impl Step for IsoSetupStep {
         ));
         let drive = crate::paths::windows_drive();
         if self.bitlocker_in_the_way() {
-            items.push(pause_bitlocker(&drive));
+            items.push(bitlocker_item(&drive, self.pause_bitlocker));
         }
         let edition = crate::system::windows_version().name;
         items.push(PreviewItem::new(
@@ -578,13 +661,14 @@ impl Step for IsoSetupStep {
 
     fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
         let state = self.check()?;
+        let pause = self.pause_bitlocker && self.bitlocker_in_the_way();
         if let Some(root) = &self.copy_to {
             ctx.progress(0.1, "Copying NGplus…");
             let target = usb::copy_exe(&self.exe, &root.join(SETUP_DIR), README)?;
             ctx.log(format!("copied NGplus to {}", target.display()));
         }
         ctx.progress(0.5, "Writing the answer file…");
-        let done = self.writer.apply(Some(&self.account))?;
+        let done = self.writer.apply(Some(&self.account), pause)?;
         ctx.log(&done);
         ctx.progress(0.9, "Starting Windows setup…");
         let answer = self.answer();
@@ -636,6 +720,13 @@ impl RemoveIsoSetupStep {
     }
 }
 
+impl RemoveIsoSetupStep {
+    /// Not looked up in tests.
+    fn bitlocker_paused(&self) -> bool {
+        matches!(self.writer, Writer::Admin) && crate::system::bitlocker_paused()
+    }
+}
+
 impl Step for RemoveIsoSetupStep {
     fn title(&self) -> String {
         "Remove the answer file".into()
@@ -665,6 +756,23 @@ impl Step for RemoveIsoSetupStep {
                 .admin(true),
             );
         }
+        if state.paused_bitlocker && self.bitlocker_paused() {
+            for iso in mounted_setup_isos() {
+                items.push(PreviewItem::new(
+                    ItemKind::Change,
+                    format!("Windows ISO in {}", iso.letter),
+                    "ejected (the file stays): BitLocker can't be turned on while it is mounted",
+                ));
+            }
+            items.push(
+                PreviewItem::new(
+                    ItemKind::Change,
+                    format!("BitLocker on {}", crate::paths::windows_drive()),
+                    "paused by NGplus; turned on again",
+                )
+                .admin(true),
+            );
+        }
         if let Some(root) = &self.copy_to {
             for f in copied_files(root) {
                 items.push(PreviewItem::new(
@@ -685,10 +793,20 @@ impl Step for RemoveIsoSetupStep {
     fn run(&mut self, ctx: &StepContext) -> Result<StepReport> {
         let state = AnswerState::read(&self.writer.dir());
         let mut summary = Vec::new();
+        let mut still_paused = false;
         if state.ours || (state.kept && !state.other) {
-            let done = self.writer.apply(None)?;
+            if state.paused_bitlocker && self.bitlocker_paused() {
+                for iso in mounted_setup_isos() {
+                    match eject(&iso) {
+                        Ok(()) => ctx.log(format!("ejected the ISO in {}", iso.letter)),
+                        Err(e) => ctx.log(format!("couldn't eject {}: {e}", iso.letter)),
+                    }
+                }
+            }
+            let done = self.writer.apply(None, false)?;
             ctx.log(&done);
             summary.push("Removed the answer file");
+            still_paused = state.paused_bitlocker && self.bitlocker_paused();
         }
         if let Some(root) = &self.copy_to {
             let files = copied_files(root);
@@ -703,17 +821,51 @@ impl Step for RemoveIsoSetupStep {
             }
         }
         ctx.progress(1.0, "Done");
-        Ok(StepReport::new(if summary.is_empty() {
+        let mut report = StepReport::new(if summary.is_empty() {
             "Nothing from NGplus was there".to_string()
         } else {
             summary.join(" and ")
-        }))
+        });
+        if still_paused {
+            report.warnings.push(format!(
+                "BitLocker on {} is still paused; it turns on again when you restart the PC.",
+                crate::paths::windows_drive()
+            ));
+        }
+        Ok(report)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_answer_file_remembers_that_ngplus_paused_bitlocker() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        write_answer(dir, "Alex", false).unwrap();
+        assert!(!AnswerState::read(dir).paused_bitlocker);
+        write_answer(dir, "Alex", true).unwrap();
+        // Still known after writing it again while BitLocker is paused.
+        write_answer(dir, "Tom & Jerry", false).unwrap();
+        let state = AnswerState::read(dir);
+        assert!(state.ours && state.paused_bitlocker);
+        let text = std::fs::read_to_string(dir.join(ANSWER_NAME)).unwrap();
+        assert_eq!(text.matches(PAUSED_MARK).count(), 1);
+        roxmltree::Document::parse(&text).expect("well-formed XML");
+        remove_answer(dir).unwrap();
+        assert!(!AnswerState::read(dir).paused_bitlocker);
+    }
+
+    #[test]
+    fn bitlocker_is_only_paused_when_asked() {
+        let warn = bitlocker_item("C:", false);
+        assert!(warn.kind == ItemKind::Warning && !warn.needs_admin);
+        assert!(warn.detail.contains("manage-bde -protectors -disable C:"));
+        let pause = bitlocker_item("C:", true);
+        assert!(pause.kind == ItemKind::Change && pause.needs_admin);
+    }
     use crate::job::StepContext;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -861,7 +1013,7 @@ mod tests {
     #[test]
     fn the_generated_file_skips_the_account_screens_and_never_picks_a_disk() {
         let f = fixture();
-        write_answer(&f.answers, "Gamer & Co").unwrap();
+        write_answer(&f.answers, "Gamer & Co", false).unwrap();
         let text = std::fs::read_to_string(f.answers.join(ANSWER_NAME)).unwrap();
         let doc = roxmltree::Document::parse(&text).expect("well-formed XML");
         let passes: Vec<&str> = doc
@@ -966,7 +1118,7 @@ mod tests {
         let now = chrono::Local::now().fixed_offset();
         let hour = chrono::Duration::hours(1);
         assert!(!already_used(&f.answers, Some(now)), "no file");
-        write_answer(&f.answers, "Alex").unwrap();
+        write_answer(&f.answers, "Alex", false).unwrap();
         assert!(!already_used(&f.answers, Some(now - hour)), "before setup");
         assert!(already_used(&f.answers, Some(now + hour)), "after setup");
         assert!(!already_used(&f.answers, None));
@@ -1004,7 +1156,7 @@ mod tests {
         let step =
             || IsoSetupStep::new(&f.media, &f.exe, None, "Alex").for_test(&f.answers, no_launch);
         assert!(step().preview().is_err());
-        assert!(write_answer(&f.answers, "Alex").is_err());
+        assert!(write_answer(&f.answers, "Alex", false).is_err());
         assert_eq!(
             std::fs::read_to_string(f.answers.join(ANSWER_NAME)).unwrap(),
             "a"
@@ -1045,7 +1197,7 @@ mod tests {
                 .preview()
                 .is_err()
         );
-        assert!(write_answer(&f.answers, "a/b").is_err());
+        assert!(write_answer(&f.answers, "a/b", false).is_err());
         // A backup drive that is gone.
         assert!(
             IsoSetupStep::new(&f.media, &f.exe, Some(f.backup.join("gone")), "Alex")

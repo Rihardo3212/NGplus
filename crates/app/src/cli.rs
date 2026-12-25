@@ -191,6 +191,11 @@ pub enum Command {
         /// ngplus.exe is on, unless that is the Windows drive.
         #[arg(long)]
         copy_to: Option<String>,
+        /// Pause BitLocker on the Windows drive when setup starts, if it is
+        /// on: setup can't install there otherwise. It turns on again at the
+        /// next restart, or with --remove.
+        #[arg(long, conflicts_with = "remove")]
+        pause_bitlocker: bool,
         /// Take the answer file (and the copy of NGplus) away again.
         #[arg(long)]
         remove: bool,
@@ -596,6 +601,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
             from,
             account,
             copy_to,
+            pause_bitlocker,
             remove,
             preview,
             yes,
@@ -615,7 +621,10 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
                     .or_else(usb::suggested_account_name)
                     .context("give the new Windows account a name with --account NAME")?;
                 let account = usb::check_account_name(&account).map_err(anyhow::Error::msg)?;
-                Box::new(iso_setup::IsoSetupStep::new(media, exe, copy_to, &account))
+                Box::new(
+                    iso_setup::IsoSetupStep::new(media, exe, copy_to, &account)
+                        .pause_bitlocker(pause_bitlocker),
+                )
             };
             run_steps(vec![step], preview, yes, None, "iso-setup")
         }

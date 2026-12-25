@@ -286,6 +286,35 @@ fn home_follows_the_reset_and_lists_findings() {
     assert_eq!(ui.get_current_screen(), Screen::Health);
 }
 
+/// Pausing BitLocker is only offered when it is on, and never ticked before
+/// the user does it.
+#[test]
+fn pausing_bitlocker_is_the_users_choice() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let ready = ui.global::<ReadyState>();
+    ready.set_has_backup(true);
+    ready.set_iso_path(r"E:\Win11.iso".into());
+    ui.set_current_screen(Screen::Ready);
+    ui.show().unwrap();
+
+    let offered = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            &ui,
+            "Pause BitLocker when setup starts",
+        )
+        .count()
+            > 0
+    };
+    assert!(!offered());
+    ready.set_windows_encrypted(true);
+    assert!(offered());
+    assert!(!ready.get_pause_bitlocker());
+    press(&ui, "Pause BitLocker when setup starts");
+    assert!(ready.get_pause_bitlocker());
+}
+
 /// Setup must be started with the answer file once it is in place; the plain
 /// start would ignore it and ask for a Microsoft account.
 #[test]

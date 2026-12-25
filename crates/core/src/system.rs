@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::process;
 
 /// Windows version info read from the registry.
@@ -210,6 +210,38 @@ pub fn bitlocker_on(path: &Path) -> Option<bool> {
 pub fn bitlocker_blocks_setup() -> bool {
     let windows = format!("{}\\", crate::paths::windows_drive());
     bitlocker_value(Path::new(&windows)).is_some_and(|v| blocks_setup(&v))
+}
+
+/// Whether BitLocker is paused (suspended) on the Windows drive.
+pub fn bitlocker_paused() -> bool {
+    let windows = format!("{}\\", crate::paths::windows_drive());
+    bitlocker_value(Path::new(&windows)).is_some_and(|v| v.trim() == "5")
+}
+
+/// Pauses BitLocker on the Windows drive or turns it on again. Needs admin
+/// rights. Nothing is decrypted, and Windows ends a pause by itself at the
+/// next restart. manage-bde is in every edition, Home too.
+pub(crate) fn pause_bitlocker(pause: bool) -> Result<()> {
+    let windir = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let exe = Path::new(&windir).join("System32").join("manage-bde.exe");
+    let mut cmd = process::command(&exe.to_string_lossy());
+    cmd.args(["-protectors", if pause { "-disable" } else { "-enable" }])
+        .arg(crate::paths::windows_drive());
+    let out = process::run(cmd)?;
+    if out.success() {
+        return Ok(());
+    }
+    // It writes its errors to stdout, after two lines about itself.
+    let text = format!("{}\n{}", out.stdout, out.stderr);
+    Err(Error::Command {
+        program: "manage-bde".into(),
+        message: text
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .unwrap_or("no message")
+            .into(),
+    })
 }
 
 fn bitlocker_value(path: &Path) -> Option<String> {

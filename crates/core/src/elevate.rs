@@ -39,8 +39,12 @@ pub enum Action {
     /// Writes (`Some(account)`) or removes (`None`) the Windows setup answer
     /// file in `%WINDIR%\Panther\Unattend` (see [`crate::iso_setup`]). Only
     /// ever that folder, and the account name is checked again here.
+    /// `pause_bitlocker` also pauses BitLocker on the Windows drive;
+    /// removing the file ends a pause NGplus made.
     SetupAnswerFile {
         account: Option<String>,
+        #[serde(default)]
+        pause_bitlocker: bool,
     },
     /// Removes `C:\Windows.old` with Disk Cleanup (see
     /// [`crate::old_windows`]). Takes no path: it's always that folder.
@@ -82,10 +86,16 @@ impl Action {
             Action::ApplyTweak { id } => format!("apply {id}"),
             Action::UndoTweak { id } => format!("undo {id}"),
             Action::CreateRestorePoint { .. } => "create a restore point".into(),
-            Action::SetupAnswerFile { account: Some(_) } => {
-                "write the Windows setup answer file".into()
+            Action::SetupAnswerFile {
+                account: Some(_),
+                pause_bitlocker,
+            } => if *pause_bitlocker {
+                "write the Windows setup answer file and pause BitLocker"
+            } else {
+                "write the Windows setup answer file"
             }
-            Action::SetupAnswerFile { account: None } => {
+            .into(),
+            Action::SetupAnswerFile { account: None, .. } => {
                 "remove the Windows setup answer file".into()
             }
             Action::RemoveOldWindows => "remove the old Windows".into(),
@@ -203,13 +213,10 @@ fn perform_as(
             Action::CreateRestorePoint { description } => {
                 crate::restore_point::create(description).map(|c| c.describe())
             }
-            Action::SetupAnswerFile { account } => {
-                let dir = crate::iso_setup::answer_dir();
-                match account {
-                    Some(a) => crate::iso_setup::write_answer(&dir, a),
-                    None => crate::iso_setup::remove_answer(&dir),
-                }
-            }
+            Action::SetupAnswerFile {
+                account,
+                pause_bitlocker,
+            } => crate::iso_setup::apply_as_admin(account.as_deref(), *pause_bitlocker),
             Action::RemoveOldWindows => {
                 let old = PathBuf::from(format!(r"{}\Windows.old", crate::paths::windows_drive()));
                 crate::old_windows::remove(

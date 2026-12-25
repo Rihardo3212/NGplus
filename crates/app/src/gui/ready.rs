@@ -225,6 +225,7 @@ fn answer_preview(ui: &AppWindow, remove: bool) {
     let Some(iso) = with(|s| s.iso.clone()) else {
         return;
     };
+    let pause = state.get_windows_encrypted() && state.get_pause_bitlocker();
     state.set_iso_busy(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -237,7 +238,7 @@ fn answer_preview(ui: &AppWindow, remove: bool) {
                 ));
             }
             let media = PathBuf::from(format!("{}\\", m.drive));
-            let mut step = IsoSetupStep::new(media, exe, copy_to, &account);
+            let mut step = IsoSetupStep::new(media, exe, copy_to, &account).pause_bitlocker(pause);
             let preview = step.preview()?;
             Ok((m, preview, step))
         });
@@ -257,8 +258,23 @@ fn answer_preview(ui: &AppWindow, remove: bool) {
     });
 }
 
+const MOUNTED_AS: &str = " · mounted as ";
+
 fn mounted_detail(m: &MountedIso) -> String {
-    format!("{} · mounted as {}", m.describe(), m.drive)
+    format!("{}{MOUNTED_AS}{}", m.describe(), m.drive)
+}
+
+/// Removing the answer file can eject the ISO; the page then no longer says
+/// where it is mounted.
+fn forget_ejected_iso(ui: &AppWindow) {
+    let state = ui.global::<ReadyState>();
+    let detail = state.get_iso_detail();
+    if let Some((what, drive)) = detail.rsplit_once(MOUNTED_AS)
+        && !PathBuf::from(format!("{drive}\\")).is_dir()
+    {
+        state.set_iso_mounted(false);
+        state.set_iso_detail(what.into());
+    }
 }
 
 fn show_answer_preview(
@@ -326,6 +342,24 @@ fn answer_run(ui: &AppWindow) {
                 }
             }
             set_answer_present(&ui);
+            forget_ejected_iso(&ui);
+            // Asked for each time, as it lowers the PC's protection.
+            state.set_pause_bitlocker(false);
+            // It may have been paused, or turned on again.
+            find_windows_bitlocker(&ui);
+        });
+    });
+}
+
+/// Whether BitLocker is on for the Windows drive, so the page can offer to
+/// pause it.
+fn find_windows_bitlocker(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let on = ngplus_core::system::bitlocker_blocks_setup();
+        tracing::info!(on, "Windows drive BitLocker");
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.global::<ReadyState>().set_windows_encrypted(on);
         });
     });
 }
@@ -566,6 +600,8 @@ fn start_over(ui: &AppWindow, backup: BackupDir) {
         state.set_usb_account(name.into());
     }
     find_usb(ui);
+    state.set_pause_bitlocker(false);
+    find_windows_bitlocker(ui);
 
     let weak = ui.as_weak();
     std::thread::spawn(move || {

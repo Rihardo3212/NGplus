@@ -142,6 +142,7 @@ ngplus launchers --undo                # Epic forgets the games NGplus re-linked
 ngplus usb --account Alex --preview    # prepare a Windows setup USB (finds it by itself)
 ngplus usb --remove                    # make it a normal setup USB again
 ngplus iso-setup --account Alex --preview  # setup from a mounted ISO without the Microsoft account
+ngplus iso-setup --pause-bitlocker     # also pause BitLocker, which setup needs when it is on
 ngplus iso-setup --remove              # take that answer file away again
 ngplus update --check                  # is there a newer version?
 ngplus update                          # download, check SHA-256, replace the exe

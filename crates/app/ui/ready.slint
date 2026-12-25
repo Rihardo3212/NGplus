@@ -3,7 +3,7 @@
 // Windows itself.
 
 import { Theme } from "theme.slint";
-import { ActionBar, BusyLine, Card, CardTitle, Divider, LinkButton, MutedText, Notice, OptionCard, Page, PageHeader, PrimaryButton, SecondaryButton, SmallText, TextField } from "components.slint";
+import { ActionBar, BusyLine, Card, CardTitle, Check, Divider, LinkButton, MutedText, Notice, OptionCard, Page, PageHeader, PrimaryButton, SecondaryButton, SmallText, TextField } from "components.slint";
 import { JobState } from "state.slint";
 
 export global ReadyState {
@@ -51,6 +51,10 @@ export global ReadyState {
     in-out property <bool> answer-removing;
     // NGplus's answer file is in place (setup hasn't run yet).
     in-out property <bool> answer-present;
+    // BitLocker is on for the Windows drive, which setup refuses; the user
+    // can let NGplus pause it when setup starts. Never ticked by itself.
+    in-out property <bool> windows-encrypted;
+    in-out property <bool> pause-bitlocker;
     // One from the last reset is still there; setup already used it.
     in-out property <bool> answer-used;
     in-out property <[string]> answer-preview;
@@ -268,6 +272,22 @@ component IsoWay inherits HorizontalLayout {
 
         AccountName {
             enabled: !ReadyState.iso-busy;
+        }
+
+        if ReadyState.windows-encrypted: VerticalLayout {
+            spacing: 4px;
+            Check {
+                text: @tr("Pause BitLocker when setup starts");
+                checked: ReadyState.pause-bitlocker;
+                enabled: !ReadyState.iso-busy;
+                toggled => {
+                    ReadyState.pause-bitlocker = !ReadyState.pause-bitlocker;
+                }
+            }
+
+            SmallText {
+                text: @tr("Setup can't install while BitLocker is on for the Windows drive. Paused, the drive isn't protected until the next restart.");
+            }
         }
 
         if ReadyState.answer-message != "": SmallText {

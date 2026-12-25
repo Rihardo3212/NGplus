@@ -7,6 +7,15 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-25
+
+### Added
+- Reinstall from an ISO: when BitLocker is on for the Windows drive, NGplus can
+  pause it when setup starts (off unless you tick it; `--pause-bitlocker` on the
+  command line). It uses the same admin prompt. Remove the answer file ejects the
+  ISO and turns BitLocker on again; Windows also does that itself at the next
+  restart.
+
 ## [0.21.3] - 2026-12-25
 
 Found by reviewing the USB stick and ISO setup code.
@@ -855,7 +864,8 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.21.3...HEAD
+[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/Rihardo3212/NGplus/compare/v0.21.3...v0.22.0
 [0.21.3]: https://github.com/Rihardo3212/NGplus/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/Rihardo3212/NGplus/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/Rihardo3212/NGplus/compare/v0.21.0...v0.21.1
