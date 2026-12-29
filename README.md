@@ -32,24 +32,24 @@ NGplus turns it into three steps, always in view in the sidebar:
 3. **Restore**: on the fresh Windows, reinstall your apps, bring back your saves, files and settings, then debloat.
 
 <p align="center">
-  <img src="docs/screenshots/back-up.png" width="410" alt="Back up: what to save, the backup drive and the folders that are not in the backup">
-  <img src="docs/screenshots/reset-windows.png" width="410" alt="Reset Windows: check the backup, a short checklist, and an ISO, Reset this PC or a USB stick">
+  <img src="docs/screenshots/back-up.png" width="49%" alt="Back up: what to save, the backup drive and the folders that are not in the backup">
+  <img src="docs/screenshots/reset-windows.png" width="49%" alt="Reset Windows: check the backup, a short checklist, and an ISO, Reset this PC or a USB stick">
 </p>
 <p align="center">
-  <img src="docs/screenshots/restore-choose.png" width="410" alt="Restore: choose apps, saves, folders and settings to bring back">
-  <img src="docs/screenshots/debloat-optimize.png" width="410" alt="Debloat & Optimize: Light, Recommended, Like Talon or Custom, with every change shown as current → new">
+  <img src="docs/screenshots/restore-choose.png" width="49%" alt="Restore: choose apps, saves, folders and settings to bring back">
+  <img src="docs/screenshots/debloat-optimize.png" width="49%" alt="Debloat & Optimize: Light, Recommended, Like Talon or Custom, with every change shown as current → new">
 </p>
 
 <details>
 <summary>More screenshots</summary>
 
 <p align="center">
-  <img src="docs/screenshots/restore.png" width="410" alt="Restore: pick your backup">
-  <img src="docs/screenshots/drivers.png" width="410" alt="Drivers: the detected hardware and the right download pages">
+  <img src="docs/screenshots/restore.png" width="49%" alt="Restore: pick your backup">
+  <img src="docs/screenshots/drivers.png" width="49%" alt="Drivers: the detected hardware and the right download pages">
 </p>
 <p align="center">
-  <img src="docs/screenshots/pc-health.png" width="410" alt="PC Health: new startup apps, services, tasks and programs since the snapshot, disk space and cleanup">
-  <img src="docs/screenshots/settings.png" width="410" alt="Settings: light or dark, updates, profiles and credits">
+  <img src="docs/screenshots/pc-health.png" width="49%" alt="PC Health: new startup apps, services, tasks and programs since the snapshot, disk space and cleanup">
+  <img src="docs/screenshots/settings.png" width="49%" alt="Settings: light or dark, updates, profiles and credits">
 </p>
 
 </details>
