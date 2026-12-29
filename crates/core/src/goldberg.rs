@@ -21,6 +21,7 @@ use crate::folders::{
 use crate::job::StepContext;
 use crate::paths::format_bytes;
 use crate::saves::{Change, GameSave};
+use crate::verify::Damaged;
 
 const TOOLS_DATA: &str = include_str!("../../../data/tools.toml");
 
@@ -248,6 +249,7 @@ fn list_file(base: &Path) -> PathBuf {
 /// Bytes a backup into `base` writes: files unchanged since the last backup
 /// take no new room.
 pub(crate) fn bytes_to_copy(base: &Path, saves: &[&GoldbergSave]) -> u64 {
+    let damaged = &Damaged::read(base.parent().unwrap_or(base));
     saves
         .iter()
         .flat_map(|g| {
@@ -255,7 +257,7 @@ pub(crate) fn bytes_to_copy(base: &Path, saves: &[&GoldbergSave]) -> u64 {
             g.scan
                 .files
                 .iter()
-                .filter(move |f| !folders::same_file(&dir.join(&f.rel), f))
+                .filter(move |f| !damaged.is_good_copy(&dir.join(&f.rel), f))
         })
         .map(|f| f.size)
         .sum()
@@ -282,10 +284,11 @@ pub(crate) fn back_up(
     }
     let mut out = Copied::default();
     let mut jobs = Vec::new();
+    let damaged = Damaged::read(base.parent().unwrap_or(base));
     for g in saves {
         let (from, to) = (g.source(), base.join(&g.dir));
         for f in &g.scan.files {
-            if folders::same_file(&to.join(&f.rel), f) {
+            if damaged.is_good_copy(&to.join(&f.rel), f) {
                 out.unchanged += 1;
             } else {
                 jobs.push(CopyJob::new(from.join(&f.rel), to.join(&f.rel), f.clone()));
@@ -302,6 +305,9 @@ pub(crate) fn back_up(
     }
     let (copied, _, errors) =
         folders::copy_all(ctx, &jobs, "Copying Goldberg emulator saves", span)?;
+    if errors.is_empty() {
+        damaged.copied(jobs.iter().map(CopyJob::to))?;
+    }
     out.copied = copied;
     out.errors = errors;
     // Only what was chosen this time is restored, even if an older backup
@@ -317,6 +323,7 @@ pub(crate) fn back_up(
                     dir: g.dir.clone(),
                     files: g.scan.files.len(),
                     bytes: g.bytes(),
+                    exclude: Vec::new(),
                 })
                 .collect(),
         },

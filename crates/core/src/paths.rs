@@ -116,6 +116,11 @@ const KNOWN_FOLDERS: &[(&str, &str)] = &[
 const USER_SHELL_FOLDERS: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
 
+/// Desktop, Documents, Pictures, Music, Videos, Downloads.
+pub fn known_folder_names() -> impl Iterator<Item = &'static str> {
+    KNOWN_FOLDERS.iter().map(|(name, _)| *name)
+}
+
 /// Like [`expand_env`], and a user folder such as `%USERPROFILE%\Documents`
 /// goes where Windows really keeps it now, e.g. `...\OneDrive\Documents`
 /// when OneDrive backs it up, or `D:\Documents` when it was moved.

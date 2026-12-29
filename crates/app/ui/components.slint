@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { Icon, IconPaths } from "icons.slint";
-import { PreviewSection, StepRow, ManualRow, JobState } from "state.slint";
+import { LostRow, PreviewSection, StepRow, ManualRow, JobState } from "state.slint";
 
 // ---------------------------------------------------------------------------
 // Text
@@ -463,6 +463,57 @@ export component Notice inherits Rectangle {
         }
 
         @children
+    }
+}
+
+// Folders the reset would wipe, with a link to each.
+export component LostList inherits VerticalLayout {
+    in property <[LostRow]> rows;
+    // Offer "Add", to back a folder up too. Without it there is room for the
+    // size next to the name.
+    in property <bool> adding;
+    callback open(int);
+    callback add(int);
+    spacing: 10px;
+    for row[i] in root.rows: VerticalLayout {
+        spacing: 1px;
+        HorizontalLayout {
+            spacing: 14px;
+            Text {
+                horizontal-stretch: 1;
+                text: row.label;
+                color: Theme.text;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+
+            if !root.adding: SmallText {
+                text: row.detail;
+                vertical-alignment: center;
+                wrap: no-wrap;
+            }
+            if root.adding && row.can-add: LinkButton {
+                text: @tr("Add");
+                label: @tr("Back up {} too", row.name);
+                clicked => {
+                    root.add(i);
+                }
+            }
+            LinkButton {
+                text: @tr("Open");
+                label: @tr("Open {}", row.name);
+                clicked => {
+                    root.open(i);
+                }
+            }
+        }
+
+        if root.adding: SmallText {
+            text: row.detail;
+        }
+        if row.note != "": SmallText {
+            text: row.note;
+        }
     }
 }
 

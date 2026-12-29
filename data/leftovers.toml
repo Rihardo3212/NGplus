@@ -1,0 +1,49 @@
+# "Not in your backup": folders with files that a reset would wipe. NGplus
+# looks at the user folder and at the top of the Windows drive, and leaves out
+# what is listed here (see crates/core/src/leftovers.rs). A name may end in *.
+
+[user]
+# Folders in C:\Users\<name> that Windows and programs make for themselves,
+# and synced folders, which are already online.
+skip = [
+    "AppData", "Application Data", "Cookies", "Local Settings", "My Documents",
+    "NetHood", "PrintHood", "Recent", "SendTo", "Start Menu", "Templates",
+    "Links", "Searches", "Favorites", "3D Objects", "MicrosoftEdgeBackups",
+    "IntelGraphicsProfiles", "ansel", "Tracing", "scoop",
+    "OneDrive*", "Dropbox*", "Google Drive*", "My Drive*", "iCloudDrive",
+    "iCloudPhotos", "Proton Drive*", "Nextcloud", "MEGA",
+]
+# Folders starting with a dot are mostly caches. These hold keys and settings
+# that can't be made again.
+dot_folders = [".ssh", ".gnupg", ".aws", ".kube", ".claude"]
+
+[drive]
+# Folders at the top of the Windows drive that aren't the user's files.
+skip = [
+    "Windows", "Windows.old*", "Program Files*", "ProgramData", "Users",
+    "Documents and Settings", "PerfLogs", "Recovery", "System Volume Information",
+    "$*", "Config.Msi", "MSOCache", "OneDriveTemp", "inetpub", "ESD",
+    "Intel", "AMD", "NVIDIA", "SWSetup", "Dell", "HP", "Drivers", "XboxGames",
+    "SteamLibrary", "Riot Games", "Epic Games", "GOG Games", ".*",
+]
+
+[public]
+# In C:\Users\Public.
+skip = ["AccountPictures", "Libraries", "Desktop"]
+
+[accounts]
+# Folders in C:\Users that aren't a person's.
+skip = ["Public", "Default*", "All Users", "WsiAccount", "WDAGUtilityAccount"]
+
+# Shown next to a folder with this name.
+[[note]]
+name = "Saved Games"
+text = "Saves Ludusavi knows are already under Game saves"
+
+[[note]]
+name = ".ssh"
+text = "Holds your private keys; they stay readable on the backup drive"
+
+[[note]]
+name = ".gnupg"
+text = "Holds your private keys; they stay readable on the backup drive"

@@ -1,8 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect width="256" height="256" rx="64" fill="#F4F4F5"/>
-  <g fill="none" stroke="#0F0F11" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M186 101A64 64 0 1 0 191.38 136.91" stroke-width="20.5"/>
-    <path d="M154 101H186V69" stroke-width="20.5"/>
-    <path d="M128 105.6V150.4M105.6 128H150.4" stroke-width="19.2"/>
+  <!-- A plus made of the blocks that fill up in the app. The green one is what comes next. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5B7BFF"/>
+      <stop offset="1" stop-color="#2B47D6"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <g fill="#FFFFFF">
+    <rect x="96" y="24" width="64" height="64" rx="12"/>
+    <rect x="24" y="96" width="64" height="64" rx="12"/>
+    <rect x="96" y="96" width="64" height="64" rx="12"/>
+    <rect x="96" y="168" width="64" height="64" rx="12"/>
   </g>
+  <rect x="168" y="96" width="64" height="64" rx="12" fill="#7DF0B5"/>
 </svg>

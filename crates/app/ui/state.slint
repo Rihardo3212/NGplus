@@ -40,6 +40,16 @@ export struct CheckRow {
     warn: bool,
 }
 
+// A folder with the user's files that isn't in the backup.
+export struct LostRow {
+    label: string,
+    detail: string,
+    note: string,
+    // The plain name, for screen readers.
+    name: string,
+    can-add: bool,
+}
+
 export struct DriveRow {
     letter: string,
     text: string,
@@ -90,7 +100,7 @@ export struct InfoRow {
 
 // The job that is running or just finished (backup, restore, optimize ...).
 export global JobState {
-    // The page it belongs to: "before", "after", "debloat", "health".
+    // The page it belongs to: "before", "ready", "after", "debloat", "health".
     in-out property <string> owner;
     in-out property <string> title;
     in-out property <[StepRow]> steps;

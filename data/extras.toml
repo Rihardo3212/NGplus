@@ -1,0 +1,80 @@
+# Notes and settings of apps that are easy to forget before a reset. Only the
+# ones found on this PC are offered, and each can be unticked.
+#
+# `path`: the folder, with %VAR%s. `exclude`: caches and logs in it.
+# `program`: the app's exe; while it runs its files may be half written.
+# `store_app`: the folder belongs to a Store app. Windows makes it with rights
+#   for that app, so NGplus only restores into it once it is there.
+# `debloat`: the app's id in debloat.toml. Restoring its data keeps the app.
+# `note`: shown in the preview.
+
+[[extra]]
+id = "sticky_notes"
+name = "Sticky Notes"
+path = '%LOCALAPPDATA%\Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState'
+program = "Microsoft.Notes.exe"
+store_app = true
+debloat = "Microsoft.MicrosoftStickyNotes"
+
+[[extra]]
+id = "obs"
+name = "OBS Studio"
+path = '%APPDATA%\obs-studio'
+exclude = ["logs", "crashes", "profiler_data", "updates", '**\Cache', '**\Code Cache', '**\GPUCache']
+program = "obs64.exe"
+note = "scenes, profiles and stream keys"
+
+[[extra]]
+id = "vscode"
+name = "Visual Studio Code"
+path = '%APPDATA%\Code\User'
+exclude = ["workspaceStorage", "globalStorage", "History"]
+program = "Code.exe"
+note = "settings, shortcuts and snippets"
+
+[[extra]]
+id = "windows_terminal"
+name = "Windows Terminal"
+path = '%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState'
+store_app = true
+
+[[extra]]
+id = "notepad_plus_plus"
+name = "Notepad++"
+path = '%APPDATA%\Notepad++'
+program = "notepad++.exe"
+note = "settings and tabs that were never saved"
+
+[[extra]]
+id = "powertoys"
+name = "PowerToys"
+path = '%LOCALAPPDATA%\Microsoft\PowerToys'
+exclude = ['**\Logs', "Updates", '**\*.log', '**\Cache']
+program = "PowerToys.exe"
+
+[[extra]]
+id = "thunderbird"
+name = "Thunderbird"
+path = '%APPDATA%\Thunderbird'
+exclude = ["Crash Reports", "Pending Pings", '**\parent.lock']
+program = "thunderbird.exe"
+note = "mail and accounts, saved mail passwords included"
+
+[[extra]]
+id = "outlook_signatures"
+name = "Outlook signatures"
+path = '%APPDATA%\Microsoft\Signatures'
+
+[[extra]]
+id = "vlc"
+name = "VLC media player"
+path = '%APPDATA%\vlc'
+exclude = ["crashdump", "art"]
+program = "vlc.exe"
+
+[[extra]]
+id = "audacity"
+name = "Audacity"
+path = '%APPDATA%\audacity'
+exclude = ["SessionData", "AutoSave"]
+program = "audacity.exe"

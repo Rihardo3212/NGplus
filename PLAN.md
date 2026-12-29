@@ -164,6 +164,10 @@ Long jobs (winget, Ludusavi, copying) run on a **worker thread**. The worker sen
 ├─ saves/                 # Ludusavi backup folder
 ├─ goldberg/              # Goldberg emulator save folders + goldberg.toml
 ├─ folders/<name>/...     # copied custom folders
+├─ folder-lists/<name>.tsv # the files and empty folders of the last backup
+├─ damaged.txt            # files "Check backup" found damaged; the next backup copies them again
+├─ app-settings/          # app settings (data/extras.toml) + app-settings.toml + lists/
+├─ wifi/                  # Wi-Fi networks with readable passwords, only if the user ticked them
 ├─ settings/
 │  ├─ tweaks-applied.toml # which tweaks + previous values (for undo)
 │  └─ apps-removed.toml   # which preinstalled apps were removed (for reinstall)

@@ -16,6 +16,8 @@ pub enum Part {
     Saves,
     Folders,
     Settings,
+    /// Notes and settings of apps, and Wi-Fi networks if they were saved.
+    Extras,
     Drivers,
     Debloat,
     Snapshot,
@@ -31,6 +33,7 @@ impl Part {
             Part::Saves => "saves",
             Part::Folders => "folders",
             Part::Settings => "settings",
+            Part::Extras => "app-settings",
             Part::Drivers => "drivers",
             Part::Debloat => "debloat",
             Part::Snapshot => "snapshot",
@@ -45,6 +48,7 @@ impl Part {
             Part::Saves,
             Part::Folders,
             Part::Settings,
+            Part::Extras,
             Part::Drivers,
             Part::Debloat,
             Part::Snapshot,
@@ -62,6 +66,7 @@ impl Part {
                 | Part::Saves
                 | Part::Folders
                 | Part::Settings
+                | Part::Extras
                 | Part::Drivers
                 | Part::Debloat
                 | Part::Snapshot
@@ -172,7 +177,11 @@ fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 pub struct BackupOptions {
     pub backup: BackupDir,
     pub profile: Profile,
+    /// The folders to copy ([`crate::settings::Settings::folders_to_back_up`]).
+    pub folders: Vec<crate::profile::FolderSpec>,
     pub parts: Vec<Part>,
+    /// With [`Part::Extras`]: the Wi-Fi networks and their passwords too.
+    pub wifi: bool,
 }
 
 /// Steps for "Before reset", in order.
@@ -194,16 +203,21 @@ pub fn backup_steps(opts: &BackupOptions) -> Vec<Box<dyn Step>> {
             opts.backup.clone(),
         )));
     }
-    if opts.parts.contains(&Part::Folders) && !opts.profile.folders.is_empty() {
+    if opts.parts.contains(&Part::Folders) && !opts.folders.is_empty() {
         steps.push(Box::new(crate::folders::FoldersBackup::new(
             opts.backup.clone(),
-            opts.profile.folders.clone(),
+            opts.folders.clone(),
         )));
     }
     if opts.parts.contains(&Part::Settings) {
         steps.push(Box::new(crate::tweaks::SettingsBackup::new(
             opts.backup.clone(),
         )));
+    }
+    if opts.parts.contains(&Part::Extras) {
+        let mut step = crate::extras::ExtrasBackup::new(opts.backup.clone());
+        step.set_wifi(opts.wifi);
+        steps.push(Box::new(step));
     }
     steps.push(Box::new(FinishBackup::new(
         opts.backup.clone(),
@@ -246,12 +260,18 @@ impl RestoreOptions {
     }
 }
 
-/// Steps for "After reset": (Talon, when chosen) → apps → saves → folders → settings → driver
-/// suggestions → restore point → debloat. The restore point sits right before Debloat & Optimize
+/// Steps for "After reset": Wi-Fi → (Talon, when chosen) → apps → saves → folders → settings →
+/// app settings → driver suggestions → restore point → debloat. Wi-Fi comes first, because the
+/// apps need the internet. The restore point sits right before Debloat & Optimize
 /// (the only part that changes Windows itself), so if it fails only that part
 /// is skipped.
 pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
     let mut steps: Vec<Box<dyn Step>> = Vec::new();
+    if opts.parts.contains(&Part::Extras)
+        && let Some(step) = crate::wifi::WifiRestore::new(&opts.backup)
+    {
+        steps.push(Box::new(step));
+    }
     // Talon first: it removes apps and changes settings, so the apps and
     // settings from the backup, put back after it, have the last word.
     if opts.parts.contains(&Part::Debloat)
@@ -310,6 +330,13 @@ pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
             steps.push(Box::new(crate::tweaks::SettingsRestore::new(ids)?));
         }
     }
+    // After the apps, so an installer can't replace what is put back.
+    if opts.parts.contains(&Part::Extras) {
+        let step = crate::extras::ExtrasRestore::new(opts.backup.clone());
+        if !step.is_empty() {
+            steps.push(Box::new(step));
+        }
+    }
     if opts.parts.contains(&Part::Drivers) {
         steps.push(Box::new(crate::drivers::DriverApps::new()));
         steps.push(Box::new(crate::drivers::DriverSuggestions::new()));
@@ -322,6 +349,11 @@ pub fn restore_steps(opts: &RestoreOptions) -> Result<Vec<Box<dyn Step>>> {
         // The backup has the last word here too: "Outlook (new)" isn't
         // removed when the backup just put back Outlook for Windows.
         choice.keep_apps_installed_by(&restored);
+        // Nor is Sticky Notes, right after its notes came back.
+        if opts.parts.contains(&Part::Extras) {
+            let keep = crate::extras::apps_to_keep(&opts.backup);
+            choice.apps.retain(|id| !keep.contains(id));
+        }
         steps.extend(choice.steps()?);
     }
     // After everything is back, and only if it all worked (the step checks
@@ -375,9 +407,11 @@ mod tests {
     #[test]
     fn backup_always_ends_with_finish_step() {
         let opts = BackupOptions {
+            folders: Vec::new(),
             backup: BackupDir::on_drive("Z:"),
             profile: Profile::built_in_default(),
             parts: vec![Part::Apps],
+            wifi: false,
         };
         let steps = backup_steps(&opts);
         assert_eq!(steps.len(), 2);

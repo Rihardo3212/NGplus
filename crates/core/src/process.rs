@@ -58,6 +58,21 @@ pub fn run(mut cmd: Command) -> Result<Output> {
     })
 }
 
+/// The exe names of everything that runs, in lower case.
+pub fn running_programs() -> std::collections::HashSet<String> {
+    let mut cmd = command("tasklist");
+    cmd.args(["/NH", "/FO", "CSV"]);
+    run(cmd)
+        .map(|o| {
+            o.stdout
+                .lines()
+                .filter_map(|l| l.strip_prefix('"')?.split('"').next())
+                .map(str::to_lowercase)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn not_found_or(program: &str, e: std::io::Error) -> Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         Error::NotInstalled(program.to_string())

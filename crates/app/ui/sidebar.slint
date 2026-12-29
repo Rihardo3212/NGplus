@@ -315,6 +315,7 @@ export component Sidebar inherits Rectangle {
         if JobState.locked: JobCard {
             clicked => {
                 root.current = JobState.owner == "before" ? Screen.before-reset
+                    : JobState.owner == "ready" ? Screen.ready
                     : JobState.owner == "after" ? Screen.after-reset
                     : JobState.owner == "debloat" ? Screen.debloat
                     : Screen.health;

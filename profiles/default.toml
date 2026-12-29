@@ -17,7 +17,7 @@ enabled = true             # back up game saves with Ludusavi
 [[folders]]
 name = "Documents"
 path = "%USERPROFILE%\\Documents"
-exclude = ["My Games\\**\\Cache", "**\\node_modules", "**\\.git"]
+exclude = ["My Games\\**\\Cache", "**\\node_modules"]
 
 [[folders]]
 name = "Pictures"

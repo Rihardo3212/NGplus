@@ -67,6 +67,24 @@ pub struct TalonSettings {
     pub last_check: Option<String>,
 }
 
+impl Settings {
+    /// The folders a backup copies: the profile's, then the ones added with
+    /// "Add folder" that the profile doesn't have.
+    pub fn folders_to_back_up(
+        &self,
+        profile: &crate::profile::Profile,
+    ) -> Vec<crate::profile::FolderSpec> {
+        let mut seen = std::collections::HashSet::new();
+        profile
+            .folders
+            .iter()
+            .chain(&self.extra_folders)
+            .filter(|f| seen.insert(f.key()))
+            .cloned()
+            .collect()
+    }
+}
+
 impl TalonSettings {
     /// The newest Talon version. Asks GitHub at most once a day and not at
     /// all when checking for updates is off; `None` if it isn't known.
@@ -128,6 +146,8 @@ pub struct LeftOut {
     pub saves: Vec<String>,
     /// Setting IDs from data/tweaks.toml.
     pub settings: Vec<String>,
+    /// App settings: IDs from data/extras.toml.
+    pub extras: Vec<String>,
 }
 
 impl Default for Settings {
@@ -318,6 +338,29 @@ fn dir_is_writable(dir: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn added_folders_are_backed_up_with_the_profiles() {
+        let spec = |path: &str| crate::profile::FolderSpec {
+            name: path.into(),
+            path: path.into(),
+            exclude: Vec::new(),
+        };
+        let profile = crate::profile::Profile {
+            folders: vec![spec(r"D:\Work")],
+            ..Default::default()
+        };
+        let settings = Settings {
+            extra_folders: vec![spec(r"d:\work\"), spec(r"D:\Music")],
+            ..Default::default()
+        };
+        let names: Vec<String> = settings
+            .folders_to_back_up(&profile)
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(names, [r"D:\Work", r"D:\Music"]);
+    }
 
     #[test]
     fn defaults_and_partial_files() {

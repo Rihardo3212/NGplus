@@ -2954,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "ngplus"
-version = "0.23.2"
+version = "0.24.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2968,6 +2968,7 @@ dependencies = [
  "serde",
  "slint",
  "slint-build",
+ "tempfile",
  "toml",
  "tracing",
  "tracing-appender",
@@ -2978,7 +2979,7 @@ dependencies = [
 
 [[package]]
 name = "ngplus-core"
-version = "0.23.2"
+version = "0.24.0"
 dependencies = [
  "chrono",
  "globset",

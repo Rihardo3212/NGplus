@@ -3,7 +3,7 @@ import { Theme } from "theme.slint";
 import { Dialog } from "components.slint";
 import { Screen, Sidebar } from "sidebar.slint";
 import { HomeScreen } from "home.slint";
-import { AppState, JobState, HomeItem, InfoRow } from "state.slint";
+import { AppState, JobState, HomeItem, InfoRow, LostRow } from "state.slint";
 import { BeforeBar, BeforeScreen, BeforeState } from "before.slint";
 import { ReadyBar, ReadyScreen, ReadyState } from "ready.slint";
 import { AfterBar, AfterScreen, AfterState } from "after.slint";
@@ -12,7 +12,7 @@ import { DriversScreen, DriversState, DriverRow, HwRow } from "drivers.slint";
 import { HealthBar, HealthScreen, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow } from "health.slint";
 import { SettingsScreen, SettingsState, ProfileRow, CreditRow } from "settings.slint";
 
-export { Theme, Screen, AppState, JobState, HomeItem, InfoRow, BeforeState, AfterState, ReadyState, DebloatState, OptGroup, OptRow, DriversState, DriverRow, HwRow, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow, SettingsState, ProfileRow, CreditRow }
+export { Theme, Screen, AppState, JobState, HomeItem, InfoRow, BeforeState, AfterState, LostRow, ReadyState, DebloatState, OptGroup, OptRow, DriversState, DriverRow, HwRow, HealthState, HealthGroup, HealthRow, CleanRow, HistoryRow, SettingsState, ProfileRow, CreditRow }
 
 export component AppWindow inherits Window {
     in-out property <Screen> current-screen: Screen.home;

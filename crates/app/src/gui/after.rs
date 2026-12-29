@@ -21,11 +21,12 @@ use super::util::{card, model, strings, sync_model};
 use super::{jobrun, refresh_home};
 use crate::{AfterState, AppWindow, BackupRow, CheckRow, Screen};
 
-const CARDS: [(Part, &str); 8] = [
+const CARDS: [(Part, &str); 9] = [
     (Part::Apps, "Reinstall apps"),
     (Part::Saves, "Restore game saves"),
     (Part::Folders, "Restore folders"),
     (Part::Settings, "Apply settings"),
+    (Part::Extras, "Restore app settings"),
     (Part::Drivers, "Driver suggestions"),
     (Part::Debloat, "Debloat & optimize"),
     (Part::Snapshot, "Take a health snapshot"),
@@ -52,6 +53,10 @@ struct Contents {
     library_games: Option<usize>,
     /// How many settings the backup and the profile turn on.
     settings: usize,
+    /// Apps whose own settings it holds.
+    extras: Vec<String>,
+    /// How many Wi-Fi networks it holds.
+    networks: usize,
 }
 
 struct After {
@@ -64,7 +69,7 @@ struct After {
     profile_choice: ProfileChoice,
     saved: Option<Result<SavedApps, String>>,
     app_checked: Vec<bool>,
-    checked: [bool; 8],
+    checked: [bool; CARDS.len()],
     /// `C:\Windows.old`, when it holds an old Windows.
     windows_old: Option<std::path::PathBuf>,
     profile: Profile,
@@ -91,7 +96,7 @@ thread_local! {
         saved: None,
         app_checked: Vec::new(),
         // Removing the old Windows is never ticked by itself.
-        checked: [true, true, true, true, true, true, true, false],
+        checked: [true, true, true, true, true, true, true, true, false],
         windows_old: None,
         profile: Profile::built_in_default(),
         steps: Pending::default(),
@@ -427,6 +432,11 @@ fn pick(ui: &AppWindow, index: usize) {
                     .filter(|l| !l.is_empty())
                     .map(|l| l.game_count()),
                 settings: ids.len(),
+                extras: ngplus_core::extras::saved(&found.dir)
+                    .into_iter()
+                    .map(|e| e.folder.name)
+                    .collect(),
+                networks: ngplus_core::wifi::saved_files(&found.dir.wifi_dir()).len(),
             },
             found,
         };
@@ -649,6 +659,9 @@ fn render(ui: &AppWindow) {
                 if *part == Part::Settings {
                     settings_card(&mut c, s);
                 }
+                if *part == Part::Extras {
+                    extras_card(&mut c, s);
+                }
                 if *part == Part::Drivers {
                     c.note = "Installs the NVIDIA app or Intel Driver & Support Assistant when they fit this PC, and lists the right driver pages at the end.".into();
                 }
@@ -736,6 +749,30 @@ fn settings_card(c: &mut crate::CategoryCard, s: &After) {
     c.note = "Only the ones not on yet are changed. Each one can be undone.".into();
 }
 
+fn extras_card(c: &mut crate::CategoryCard, s: &After) {
+    let (apps, networks) = (&s.contents.extras, s.contents.networks);
+    if apps.is_empty() && networks == 0 {
+        c.error = "This backup has no app settings.".into();
+        c.checked = false;
+        return;
+    }
+    let mut parts = Vec::new();
+    if !apps.is_empty() {
+        c.count = plural(apps.len(), "app").into();
+        parts.push(format!(
+            "{}. A file that is already there is kept, renamed.",
+            apps.join(", ")
+        ));
+    }
+    if networks > 0 {
+        parts.push(format!(
+            "{} added first, so this PC is online.",
+            plural(networks, "Wi-Fi network")
+        ));
+    }
+    c.note = parts.join(" ").into();
+}
+
 /// Preset picker position (Light, Recommended, Like Talon, Custom) to a preset.
 pub fn preset_at(index: i32) -> Preset {
     match index {
@@ -785,6 +822,7 @@ fn options(s: &After, preset: Preset) -> Option<RestoreOptions> {
         .filter(|p| *p != Part::Apps || matches!(s.saved, Some(Ok(_))))
         .filter(|p| *p != Part::Saves || s.contents.saves || s.contents.library_games.is_some())
         .filter(|p| *p != Part::Folders || s.folder_checked.iter().any(|c| *c))
+        .filter(|p| *p != Part::Extras || !s.contents.extras.is_empty() || s.contents.networks > 0)
         .filter(|p| *p != Part::OldWindows || s.windows_old.is_some())
         .collect();
     let skip_apps = match &s.saved {

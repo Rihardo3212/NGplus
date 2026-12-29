@@ -5,6 +5,14 @@ use i_slint_backend_testing::ElementHandle;
 
 slint::include_modules!();
 
+/// Only what is inside the window can be found, so pages that scroll need a
+/// taller one.
+fn show_tall(ui: &AppWindow) {
+    ui.window()
+        .set_size(slint::LogicalSize::new(1200.0, 2000.0));
+    ui.show().unwrap();
+}
+
 fn press(ui: &AppWindow, label: &str) {
     let element = ElementHandle::find_by_accessible_label(ui, label)
         .next()
@@ -82,7 +90,7 @@ fn a_running_job_can_be_found_again_and_guards_the_window() {
     let stops = std::rc::Rc::new(std::cell::Cell::new(0));
     let sink = stops.clone();
     job.on_stop_and_close(move || sink.set(sink.get() + 1));
-    ui.show().unwrap();
+    show_tall(&ui);
     let tick = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
 
     job.set_owner("before".into());
@@ -203,7 +211,7 @@ fn prepare_usb_buttons_call_back() {
     ready.set_has_backup(true);
     ready.set_way(2);
     // Nested `if`s are only built once the window is shown.
-    ui.show().unwrap();
+    show_tall(&ui);
     press(&ui, "Reset Windows");
     // The account name typed in the field reaches the state.
     let field = ElementHandle::find_by_accessible_label(&ui, "Windows account name")
@@ -260,7 +268,7 @@ fn driver_app_install_needs_a_confirm() {
     let sink = calls.clone();
     drivers.on_confirm_install(move || sink.borrow_mut().push("confirm".into()));
 
-    ui.show().unwrap();
+    show_tall(&ui);
     press(&ui, "Drivers");
     assert!(
         ElementHandle::find_by_accessible_label(&ui, "Install MSI support")
@@ -284,7 +292,7 @@ fn home_follows_the_reset_and_lists_findings() {
     let sink = acts.clone();
     ui.global::<HealthState>()
         .on_act(move |g, r| sink.borrow_mut().push((g, r)));
-    ui.show().unwrap();
+    show_tall(&ui);
 
     // Step 1: nothing backed up yet.
     press(&ui, "Back up now");
@@ -332,7 +340,7 @@ fn pausing_bitlocker_is_the_users_choice() {
     ready.set_has_backup(true);
     ready.set_iso_path(r"E:\Win11.iso".into());
     ui.set_current_screen(Screen::Ready);
-    ui.show().unwrap();
+    show_tall(&ui);
 
     let offered = || {
         i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
@@ -368,7 +376,7 @@ fn setup_starts_with_the_answer_file_once_it_is_there() {
     ready.set_has_backup(true);
     ready.set_iso_path(r"E:\Win11.iso".into());
     ui.set_current_screen(Screen::Ready);
-    ui.show().unwrap();
+    show_tall(&ui);
 
     press(&ui, "Mount & start setup");
     press(&ui, "Reinstall from an ISO without the Microsoft account");
@@ -381,4 +389,96 @@ fn setup_starts_with_the_answer_file_once_it_is_there() {
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
     press(&ui, "Preview setup");
     assert_eq!(*calls.borrow(), ["plain", "preview", "confirm", "preview"]);
+}
+
+fn lost_rows() -> slint::ModelRc<LostRow> {
+    slint::ModelRc::new(slint::VecModel::from(vec![
+        LostRow {
+            label: "Videos".into(),
+            name: "Videos".into(),
+            detail: "38 GB · 214 files".into(),
+            can_add: true,
+            ..Default::default()
+        },
+        LostRow {
+            label: "Files in C:".into(),
+            name: "Files in C:".into(),
+            can_add: false,
+            ..Default::default()
+        },
+    ]))
+}
+
+/// "Not in your backup": every row opens, only folders can be added.
+#[test]
+fn folders_that_are_not_in_the_backup_can_be_added() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let before = ui.global::<BeforeState>();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = calls.clone();
+    before.on_add_lost(move |i| sink.borrow_mut().push(("add", i)));
+    let sink = calls.clone();
+    before.on_open_lost(move |i| sink.borrow_mut().push(("open", i)));
+    before.set_lost(lost_rows());
+    ui.set_current_screen(Screen::BeforeReset);
+    show_tall(&ui);
+
+    press(&ui, "Back up Videos too");
+    press(&ui, "Open Files in C:");
+    assert_eq!(*calls.borrow(), [("add", 0), ("open", 1)]);
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Back up Files in C: too")
+            .next()
+            .is_none()
+    );
+}
+
+/// The check shows its preview first, then runs; the checklist only counts.
+#[test]
+fn the_backup_is_checked_before_the_reset() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().unwrap();
+    let tick = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(16));
+    let ready = ui.global::<ReadyState>();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = calls.clone();
+    ready.on_check_backup(move || sink.borrow_mut().push("preview"));
+    let sink = calls.clone();
+    ready.on_check_run(move || sink.borrow_mut().push("run"));
+    let sink = calls.clone();
+    ready.on_check_done(move || sink.borrow_mut().push("done"));
+    ready.set_has_backup(true);
+    ready.set_lost(lost_rows());
+    ui.set_current_screen(Screen::Ready);
+    show_tall(&ui);
+
+    press(&ui, "Check backup");
+    ready.set_check_stage(1);
+    ready.set_check_can_run(true);
+    tick();
+    press(&ui, "Start check");
+    ready.set_check_stage(2);
+    ui.global::<JobState>().set_finished(true);
+    tick();
+    press(&ui, "Continue");
+    assert_eq!(*calls.borrow(), ["preview", "run", "done"]);
+    ready.set_check_stage(0);
+    tick();
+
+    // Without BitLocker on the backup drive its key isn't asked for.
+    assert_eq!(ready.get_checklist_open(), 3);
+    press(&ui, "My browser is synced");
+    press(&ui, "I can sign in without this PC");
+    assert_eq!(ready.get_checklist_open(), 1);
+    ready.set_wifi_saved(true);
+    assert_eq!(ready.get_checklist_open(), 0);
+    ready.set_backup_encrypted(true);
+    tick();
+    assert_eq!(ready.get_checklist_open(), 1);
+    press(&ui, "My BitLocker key is saved elsewhere");
+    assert_eq!(ready.get_checklist_open(), 0);
+
+    press(&ui, "Add them on the Back up page");
+    assert_eq!(ui.get_current_screen(), Screen::BeforeReset);
 }

@@ -98,6 +98,14 @@ impl FolderSpec {
         PathBuf::from(crate::paths::expand_folder(&self.path))
     }
 
+    /// Names the folder on this PC, however its path was written.
+    pub fn key(&self) -> String {
+        self.expanded_path()
+            .to_string_lossy()
+            .trim_end_matches('\\')
+            .to_lowercase()
+    }
+
     /// The path to record in the backup: variables expanded and contracted
     /// again, but not followed into OneDrive, so restoring puts it in the
     /// new PC's own Documents (wherever that is).

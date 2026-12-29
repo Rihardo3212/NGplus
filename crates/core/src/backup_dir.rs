@@ -57,6 +57,22 @@ impl BackupDir {
     pub fn folders_dir(&self) -> PathBuf {
         self.root.join("folders")
     }
+    /// Which files each copy in `folders` and `app-settings` holds (see
+    /// [`crate::file_list`]).
+    pub fn folder_lists_dir(&self) -> PathBuf {
+        self.root.join("folder-lists")
+    }
+    /// Notes and settings of apps (see [`crate::extras`]).
+    pub fn extras_dir(&self) -> PathBuf {
+        self.root.join("app-settings")
+    }
+    pub fn extra_lists_dir(&self) -> PathBuf {
+        self.extras_dir().join("lists")
+    }
+    /// Wi-Fi networks with their passwords; only when the user asks for it.
+    pub fn wifi_dir(&self) -> PathBuf {
+        self.root.join("wifi")
+    }
     pub fn settings_dir(&self) -> PathBuf {
         self.root.join("settings")
     }
@@ -116,6 +132,9 @@ pub struct Manifest {
     pub folders: Vec<String>,
     pub folders_bytes: Option<u64>,
     pub settings: Option<usize>,
+    /// Apps whose own settings are saved.
+    pub app_settings: Option<usize>,
+    pub app_settings_bytes: Option<u64>,
     /// The Windows user folder the backup was made from, like
     /// `C:/Users/Alex` (forward slashes, as Ludusavi writes paths). Saves
     /// are moved to the new user folder when it differs.
@@ -138,6 +157,8 @@ impl Default for Manifest {
             folders: Vec::new(),
             folders_bytes: None,
             settings: None,
+            app_settings: None,
+            app_settings_bytes: None,
             user_folder: None,
         }
     }
@@ -192,6 +213,9 @@ impl Manifest {
         if let Some(n) = self.settings {
             parts.push(plural(n, "setting"));
         }
+        if let Some(n) = self.app_settings.filter(|n| *n > 0) {
+            parts.push(format!("settings of {}", plural(n, "app")));
+        }
         if parts.is_empty() {
             "empty".into()
         } else {
@@ -199,9 +223,11 @@ impl Manifest {
         }
     }
 
-    /// Total size of saves and folders.
+    /// Total size of saves, folders and app settings.
     pub fn total_bytes(&self) -> u64 {
-        self.saves_bytes.unwrap_or(0) + self.folders_bytes.unwrap_or(0)
+        self.saves_bytes.unwrap_or(0)
+            + self.folders_bytes.unwrap_or(0)
+            + self.app_settings_bytes.unwrap_or(0)
     }
 }
 

@@ -75,6 +75,16 @@ pub enum Action {
         exe: PathBuf,
         options: crate::talon::TalonOptions,
     },
+    /// Saves the Wi-Fi networks with their passwords into the `wifi` folder
+    /// of a backup (see [`crate::wifi`]); no other folder is accepted.
+    ExportWifi {
+        dir: PathBuf,
+    },
+    /// Adds the networks saved in that folder. The answer's message is the
+    /// [`crate::wifi::Imported`], as JSON.
+    ImportWifi {
+        dir: PathBuf,
+    },
 }
 
 /// The line that stops the request the helper is working on.
@@ -104,6 +114,8 @@ impl Action {
             Action::HealthUndo { .. } => "undo a PC Health change".into(),
             Action::InstallApp { id, .. } => format!("install {id}"),
             Action::RunTalon { .. } => "run Talon".into(),
+            Action::ExportWifi { .. } => "save the Wi-Fi networks".into(),
+            Action::ImportWifi { .. } => "add the Wi-Fi networks".into(),
         }
     }
 }
@@ -250,6 +262,9 @@ fn perform_as(
             Action::RunTalon { exe, options } => {
                 crate::talon::run(exe, options, cancel, |line| tracing::info!("talon: {line}"))
             }
+            Action::ExportWifi { dir } => crate::wifi::export(dir).map(|n| n.to_string()),
+            Action::ImportWifi { dir } => crate::wifi::import(dir)
+                .and_then(|o| serde_json::to_string(&o).map_err(|e| Error::msg(e.to_string()))),
         };
         // Save after every action, so undo information is never lost.
         if !matches!(action, Action::InstallApp { .. } | Action::RunTalon { .. }) {

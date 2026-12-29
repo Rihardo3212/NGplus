@@ -7,8 +7,9 @@ use super::*;
 
 /// Every page in every state worth looking at: (screen, stage, file name).
 /// For Reset Windows the "stage" is the way: 0 ISO, 1 Reset this PC, 2 USB;
-/// then the ISO with the answer file: 3 its preview, 4 in place.
-pub const SCREENS: [(Screen, i32, &str); 22] = [
+/// then the ISO with the answer file: 3 its preview, 4 in place; then the
+/// check of the backup: 5 its preview, 6 done.
+pub const SCREENS: [(Screen, i32, &str); 24] = [
     (Screen::Home, 0, "home"),
     (Screen::BeforeReset, 0, "back-up"),
     (Screen::BeforeReset, 1, "back-up-preview"),
@@ -18,6 +19,8 @@ pub const SCREENS: [(Screen, i32, &str); 22] = [
     (Screen::Ready, 2, "reset-usb"),
     (Screen::Ready, 3, "reset-iso-preview"),
     (Screen::Ready, 4, "reset-iso-ready"),
+    (Screen::Ready, 5, "reset-check-preview"),
+    (Screen::Ready, 6, "reset-check-done"),
     (Screen::AfterReset, 0, "restore"),
     (Screen::AfterReset, 1, "restore-choose"),
     (Screen::AfterReset, 2, "restore-preview"),
@@ -53,6 +56,7 @@ pub fn show(ui: &AppWindow, screen: Screen, stage: i32) {
     ready.set_way(if way < 3 { way } else { 0 });
     ready.set_answer_stage(if way == 3 { 1 } else { 0 });
     ready.set_answer_present(way == 4);
+    ready.set_check_stage((way - 4).max(0));
     ui.global::<AfterState>()
         .set_stage(stage_of(Screen::AfterReset));
     let talon = stage_of(Screen::Debloat) == TALON;
@@ -63,6 +67,7 @@ pub fn show(ui: &AppWindow, screen: Screen, stage: i32) {
         .set_stage(stage_of(Screen::Health));
     match (screen, stage) {
         (Screen::BeforeReset, 2) => job(ui, "before", "Backing up", true),
+        (Screen::Ready, 6) => job(ui, "ready", "Checking the backup", false),
         (Screen::Debloat, 2) => job(ui, "debloat", "Optimizing", true),
         (Screen::AfterReset, 3) => job(ui, "after", "Restoring", false),
         (Screen::Health, 2) => job(ui, "health", "Clean up", false),
@@ -263,7 +268,35 @@ pub fn fill(ui: &AppWindow) {
     settings.chips = s(&["Dark mode", "File extensions"]);
     settings.more = "+2".into();
     settings.note = "Turned on again after the reset, plus 1 from your profile".into();
-    before.set_categories(m(vec![apps, saves, folders, settings]));
+    let mut extras = card("app-settings", "App settings", true);
+    extras.count = "4 found".into();
+    extras.chips = s(&["Sticky Notes", "OBS Studio", "Notepad++"]);
+    extras.more = "+1".into();
+    extras.can_open = true;
+    extras.note =
+        "Notes and settings of apps. Wi-Fi passwords are not saved unless you tick them in the list."
+            .into();
+    before.set_categories(m(vec![apps, saves, folders, settings, extras]));
+    let lost = |label: &str, detail: &str, note: &str, can_add: bool| LostRow {
+        label: label.into(),
+        detail: detail.into(),
+        note: note.into(),
+        name: label.into(),
+        can_add,
+    };
+    let not_saved = vec![
+        lost("Videos", "38.2 GB · 214 files", "", true),
+        lost("Downloads", "9.6 GB · 341 files", "", true),
+        lost(
+            "Saved Games",
+            "7.8 MB · 15 files",
+            "Saves Ludusavi knows are already under Game saves",
+            true,
+        ),
+        lost(r"Files in C:\", "2.1 MB · 3 files", "", false),
+    ];
+    before.set_lost(m(not_saved.clone()));
+    before.set_lost_summary("47.8 GB · 573 files".into());
     let row = |label: &str, detail: &str| CheckRow {
         id: label.into(),
         label: label.into(),
@@ -328,6 +361,24 @@ pub fn fill(ui: &AppWindow) {
         r"34 apps, 12 games, 3 folders, 4 settings (21.6 GB), saved to E:\NewGamePlus.".into(),
     );
     ready.set_backup_drive("E:".into());
+    ready.set_lost(m(not_saved));
+    ready.set_lost_summary("47.8 GB · 573 files".into());
+    ready.set_check_can_run(true);
+    ready.set_check_preview(m(vec![section(
+        "Check the backup",
+        "Reads 9830 files · 21.6 GB",
+        vec![
+            pv("Documents", "3210 files · 4.1 GB", "info", false),
+            pv("Pictures", "5980 files · 12.6 GB", "info", false),
+            pv("Game saves", "412 files · 3.4 GB", "info", false),
+            pv(
+                "None of your files are changed",
+                "every file is read back from the backup drive and compared with the one on this PC",
+                "info",
+                false,
+            ),
+        ],
+    )]));
     ready.set_exe_path(r"E:\NewGamePlus\ngplus.exe".into());
     ready.set_iso_path(r"E:\ISO\Win11_24H2_English_x64.iso".into());
     ready.set_iso_detail("5.4 GB".into());
@@ -394,6 +445,12 @@ pub fn fill(ui: &AppWindow) {
             "Apply settings",
             "5 settings",
             "Only the ones not on yet are changed. Each one can be undone.",
+        ),
+        after_card(
+            "app-settings",
+            "Restore app settings",
+            "4 apps",
+            "Sticky Notes, OBS Studio, Notepad++, Windows Terminal. A file that is already there is kept, renamed.",
         ),
         after_card(
             "drivers",

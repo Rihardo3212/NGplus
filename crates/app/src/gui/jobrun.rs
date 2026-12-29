@@ -10,7 +10,8 @@ use slint::{CloseRequestResponse, ComponentHandle, SharedString};
 
 use super::util::{model, soft_breaks, strings};
 use crate::{
-    AfterState, AppWindow, BeforeState, DebloatState, HealthState, JobState, ManualRow, StepRow,
+    AfterState, AppWindow, BeforeState, DebloatState, HealthState, JobState, ManualRow, ReadyState,
+    StepRow,
 };
 
 static CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
@@ -133,6 +134,10 @@ fn leave_finished_pages(ui: &AppWindow, owner: &str) {
     let before = ui.global::<BeforeState>();
     if owner != "before" && before.get_stage() == 2 {
         before.set_stage(0);
+    }
+    let ready = ui.global::<ReadyState>();
+    if owner != "ready" && ready.get_check_stage() == 2 {
+        ready.set_check_stage(0);
     }
     let after = ui.global::<AfterState>();
     if owner != "after" && after.get_stage() == 3 {

@@ -7,6 +7,46 @@ Versions below 1.0 are pre-releases for testing.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-29
+
+Nothing forgotten before a reset.
+
+### Added
+- **Not in your backup**: Back up lists the folders with your files on the Windows
+  drive that no ticked folder covers, with their size. *Add* backs one up too, *Open*
+  shows it. Reset Windows shows the list again for the backup you made. In a terminal:
+  `ngplus missing`.
+- **Check backup** on Reset Windows reads every file back from the backup drive and
+  compares it with the one on this PC. It names damaged and missing files, and files
+  that changed since the backup. The next backup copies damaged ones
+  again. In a terminal: `ngplus check`.
+- **App settings** in Back up and Restore: Sticky Notes, OBS Studio, Visual Studio
+  Code, Windows Terminal, Notepad++, PowerToys, Thunderbird, Outlook signatures, VLC
+  and Audacity (`data/extras.toml`). Only apps found on this PC are listed, and each can
+  be unticked. Restore keeps a file that is already there, renamed, and doesn't
+  touch an app that is open.
+- **Wi-Fi networks and passwords** can be saved with the app settings. This is off
+  every time until you tick it, because anyone who gets the backup drive can read them.
+  Restore adds them first, so the PC is online for the apps.
+- **Before you start** on Reset Windows: a short list of what NGplus can't check for
+  you (browser sync, sign-ins without this PC, the Wi-Fi password, the BitLocker key).
+
+### Changed
+- New icon: a plus made of the app's blocks, on blue. The old one was hard to see on a
+  light taskbar and blurry when small.
+- `.git` folders in Documents are backed up now, so repositories come back with their
+  history. A profile that still leaves them out gets a warning in the preview.
+- Empty folders are backed up and restored too. Git needs them.
+- Folders their program marked as a cache (`CACHEDIR.TAG`, such as Rust's `target`)
+  are left out of the backup.
+- Restore only puts back the files of the last backup. A file you deleted between two
+  backups to the same drive no longer returns, and files missing from the backup are
+  named.
+
+### Fixed
+- `ngplus backup` in a terminal left out the folders added on the Back up page, and took
+  them off the list of a backup made in the app, so Restore skipped them.
+
 ## [0.23.2] - 2026-12-25
 
 Found by running the real Talon in the test VM.
@@ -923,7 +963,11 @@ Project skeleton (not released).
 - UI navigation tests using Slint's headless testing backend.
 - CI on Windows: format check, clippy, tests and release build.
 
-[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/Rihardo3212/NGplus/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/Rihardo3212/NGplus/compare/v0.23.2...v0.24.0
+[0.23.2]: https://github.com/Rihardo3212/NGplus/compare/v0.23.1...v0.23.2
+[0.23.1]: https://github.com/Rihardo3212/NGplus/compare/v0.23.0...v0.23.1
+[0.23.0]: https://github.com/Rihardo3212/NGplus/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/Rihardo3212/NGplus/compare/v0.21.3...v0.22.0
 [0.21.3]: https://github.com/Rihardo3212/NGplus/compare/v0.21.2...v0.21.3
 [0.21.2]: https://github.com/Rihardo3212/NGplus/compare/v0.21.1...v0.21.2

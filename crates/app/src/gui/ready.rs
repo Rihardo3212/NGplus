@@ -6,14 +6,18 @@ use std::path::PathBuf;
 
 use ngplus_core::backup_dir::BackupDir;
 use ngplus_core::iso_setup::{self, AnswerState, IsoSetupStep, RemoveIsoSetupStep};
-use ngplus_core::job::{ItemKind, JobLog, Preview, Step, StepContext};
+use ngplus_core::job::{ItemKind, JobLog, Preview, Step, StepContext, StepResult};
+use ngplus_core::leftovers::{self, Leftover};
 use ngplus_core::paths::format_bytes;
 use ngplus_core::reset_guide::{self, IsoFile, MountedIso};
 use ngplus_core::system::DriveKind;
 use ngplus_core::usb::{self, InstallUsb, PrepareUsbStep, UnprepareUsbStep};
+use ngplus_core::verify::CheckBackup;
 use slint::{ComponentHandle, SharedString};
 
-use super::util::strings;
+use super::before::{lost_row, lost_summary};
+use super::pending::{self, Pending};
+use super::util::{model, strings, sync_model};
 use super::{jobrun, open_url};
 use crate::{AppWindow, ReadyState};
 
@@ -22,6 +26,15 @@ struct Ready {
     backup: Option<BackupDir>,
     /// What the backup made in this session couldn't copy.
     problems: Vec<String>,
+    /// The previewed check of the backup, waiting for Start.
+    check: Pending,
+    /// What the last check of this backup said, and what it found.
+    checked: String,
+    check_problems: Vec<String>,
+    /// The user's folders that aren't in the backup.
+    lost: Vec<Leftover>,
+    /// The newest look for them; an older one that ends later is dropped.
+    lost_gen: u64,
     iso: Option<PathBuf>,
     /// Goes up when the ISO or the backup changes, so a mount or preview that
     /// was started for the one before is dropped when it is done.
@@ -77,6 +90,37 @@ pub fn init(ui: &AppWindow) {
     state.on_mount_or_start(move || {
         if let Some(ui) = weak.upgrade() {
             mount_or_start(&ui);
+        }
+    });
+
+    let weak = ui.as_weak();
+    state.on_check_backup(move || {
+        if let Some(ui) = weak.upgrade() {
+            check_preview(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    state.on_check_run(move || {
+        if let Some(ui) = weak.upgrade() {
+            check_run(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    state.on_check_done(move || {
+        if let Some(ui) = weak.upgrade() {
+            // A preview still being worked out has nowhere to show anymore.
+            with(|s| s.check.begin());
+            ui.global::<ReadyState>().set_check_stage(0);
+        }
+    });
+    state.on_open_lost(move |index| {
+        let path = with(|s| {
+            s.lost
+                .get(index as usize)
+                .map(|l| l.path.display().to_string())
+        });
+        if let Some(path) = path {
+            open_url(&path);
         }
     });
 
@@ -504,9 +548,136 @@ fn usb_run(ui: &AppWindow) {
 }
 
 /// Remembers what the last backup couldn't copy, to show it before the
-/// reset wipes the originals.
+/// reset wipes the originals. A check of the backup before it no longer
+/// counts.
 pub fn set_problems(problems: Vec<String>) {
-    with(|s| s.problems = problems);
+    with(|s| {
+        s.problems = problems;
+        s.checked = String::new();
+        s.check_problems = Vec::new();
+    });
+}
+
+/// "Check backup": lists the files first; nothing is read until Start.
+fn check_preview(ui: &AppWindow) {
+    if jobrun::is_running(ui) {
+        return;
+    }
+    let Some((backup, pending)) = with(|s| Some((s.backup.clone()?, s.check.clone()))) else {
+        return;
+    };
+    let ticket = pending.begin();
+    let state = ui.global::<ReadyState>();
+    state.set_check_stage(1);
+    state.set_check_preparing(true);
+    state.set_check_can_run(false);
+    state.set_check_preview(model(Vec::new()));
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let shown = pending::build(&pending, ticket, "Check the backup", || {
+            Ok(vec![Box::new(CheckBackup::new(backup)) as Box<dyn Step>])
+        });
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if !pending.is_newest(ticket) {
+                return;
+            }
+            let state = ui.global::<ReadyState>();
+            state.set_check_preview(shown.sections());
+            state.set_check_can_run(shown.can_run);
+            state.set_check_preparing(false);
+        });
+    });
+}
+
+fn check_run(ui: &AppWindow) {
+    if jobrun::is_running(ui) {
+        return;
+    }
+    let Some((steps, backup)) = with(|s| Some((s.check.take(), s.backup.clone()?))) else {
+        return;
+    };
+    if steps.is_empty() {
+        return;
+    }
+    let log = JobLog::none();
+    if let Err(e) = log.add_file(&backup.new_log_file("check")) {
+        tracing::warn!(%e, "no log file for the check in the backup");
+    }
+    if let Ok(dir) = ngplus_core::paths::log_dir() {
+        let _ = log.add_file(&dir.join("check.log"));
+    }
+    ui.global::<ReadyState>().set_check_stage(2);
+    let checked = backup.clone();
+    jobrun::start(
+        ui,
+        "ready",
+        "Checking the backup",
+        steps,
+        log,
+        move |ui, outcome| {
+            let problems = outcome.problems();
+            tracing::info!(
+                ok = outcome.all_ok(),
+                problems = problems.len(),
+                "backup checked"
+            );
+            let summary = outcome.results.iter().flatten().find_map(|r| match r {
+                StepResult::Done(report) => Some(report.summary.clone()),
+                _ => None,
+            });
+            with(|s| {
+                // A check that was stopped says nothing about the backup.
+                if outcome.cancelled || s.backup.as_ref() != Some(&checked) {
+                    return;
+                }
+                s.checked = summary
+                    .map(|t| format!("Checked: {t}."))
+                    .unwrap_or_default();
+                s.check_problems = problems;
+            });
+            fill_summary(ui, &checked);
+        },
+    );
+}
+
+/// How many folders the page lists; it has no Add button, so the Back up
+/// page is the place for the whole list.
+const LOST_SHOWN: usize = 5;
+
+/// Looks for the user's folders that aren't in `backup`, in the background.
+fn find_lost(ui: &AppWindow, backup: BackupDir) {
+    let gen_ = with(|s| {
+        s.lost_gen += 1;
+        s.lost_gen
+    });
+    ui.global::<ReadyState>().set_lost_busy(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let list = leftovers::Places::this_pc()
+            .map(|p| {
+                let kept = leftovers::kept_by(&backup);
+                leftovers::find(&p, &kept, &std::sync::atomic::AtomicBool::new(false))
+            })
+            .unwrap_or_default();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if with(|s| s.lost_gen) == gen_ {
+                show_lost(&ui, list);
+            }
+        });
+    });
+}
+
+fn show_lost(ui: &AppWindow, list: Vec<Leftover>) {
+    let state = ui.global::<ReadyState>();
+    state.set_lost_busy(false);
+    state.set_lost_summary(lost_summary(&list.iter().collect::<Vec<_>>()).into());
+    state.set_lost_more(match list.len().saturating_sub(LOST_SHOWN) {
+        0 => SharedString::new(),
+        more => format!("and {more} more").into(),
+    });
+    let rows = list.iter().take(LOST_SHOWN).map(lost_row).collect();
+    sync_model(state.get_lost(), rows, |m| state.set_lost(m));
+    with(|s| s.lost = list);
 }
 
 /// Opens the page for `backup`; without one it asks to back up first.
@@ -515,10 +686,26 @@ pub fn on_enter(ui: &AppWindow, backup: Option<BackupDir>) {
     state.set_has_backup(backup.is_some());
     let Some(backup) = backup else {
         with(|s| s.backup = None);
+        if state.get_check_stage() == 1 {
+            state.set_check_stage(0);
+        }
         return;
     };
+    let other = with(|s| s.backup.as_ref() != Some(&backup));
+    if other {
+        with(|s| {
+            s.checked = String::new();
+            s.check_problems = Vec::new();
+            s.check.begin();
+        });
+        if state.get_check_stage() == 1 {
+            state.set_check_stage(0);
+        }
+        show_lost(ui, Vec::new());
+    }
     fill_summary(ui, &backup);
-    if with(|s| s.backup.as_ref() != Some(&backup)) {
+    find_lost(ui, backup.clone());
+    if other {
         start_over(ui, backup);
         return;
     }
@@ -560,7 +747,17 @@ fn fill_summary(ui: &AppWindow, backup: &BackupDir) {
             .to_string()
             .into(),
     );
-    let problems = with(|s| s.problems.clone());
+    state.set_wifi_saved(!ngplus_core::wifi::saved_files(&backup.wifi_dir()).is_empty());
+    let (problems, checked) = with(|s| {
+        let all: Vec<String> = s
+            .problems
+            .iter()
+            .chain(&s.check_problems)
+            .cloned()
+            .collect();
+        (all, s.checked.clone())
+    });
+    state.set_check_result(checked.into());
     const SHOWN: usize = 5;
     let mut text = problems
         .iter()

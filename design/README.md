@@ -62,6 +62,6 @@ All of them live in the `Theme` global in `crates/app/ui/theme.slint`. Text has 
 - **Spacing:** 16 px between cards, 20 px inside them, 36 px around the page. Pages are at most 1120 px wide, centered.
 - **Controls:** 40 px tall, 32 px for compact ones. The sidebar is 232 px wide.
 - **Icons:** simple stroke icons in `crates/app/ui/icons.slint`.
-- **Logo:** `assets/logo.svg`, a loop arrow around a plus on a white rounded square. The exe icon is made from it: `cargo run -p ngplus --example make_icon`.
+- **Logo:** `assets/logo.svg`, a plus made of five blocks (the block meter, and a D-pad) on cobalt; the green block is what comes next. `assets/logo-small.svg` is the version without gaps for 24 px and smaller. The exe icon is made from both: `cargo run -p ngplus --example make_icon`.
 - **Slint:** the `fluent` style; `Theme` sets its light or dark mode.
 - **Check it:** `cargo run -p ngplus --example screenshots -- <folder> 1200x820 light all` draws every page and state.

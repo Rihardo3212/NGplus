@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- logo.svg for 24 pixels and smaller: no gaps, and every edge on a whole pixel. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5B7BFF"/>
+      <stop offset="1" stop-color="#2B47D6"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="52" fill="url(#tile)"/>
+  <g fill="#FFFFFF">
+    <rect x="96" y="32" width="64" height="64" rx="0"/>
+    <rect x="32" y="96" width="64" height="64" rx="0"/>
+    <rect x="96" y="96" width="64" height="64" rx="0"/>
+    <rect x="96" y="160" width="64" height="64" rx="0"/>
+  </g>
+  <rect x="160" y="96" width="64" height="64" rx="0" fill="#7DF0B5"/>
+</svg>

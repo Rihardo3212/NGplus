@@ -3,14 +3,39 @@
 // Windows itself.
 
 import { Theme } from "theme.slint";
-import { ActionBar, BusyLine, Card, CardTitle, Check, Divider, LinkButton, MutedText, Notice, OptionCard, Page, PageHeader, PrimaryButton, SecondaryButton, SmallText, TextField } from "components.slint";
-import { JobState } from "state.slint";
+import { ActionBar, BusyLine, Card, CardTitle, Check, Divider, JobBar, JobView, LinkButton, LostList, MutedText, Notice, OptionCard, Page, PageHeader, PreviewBar, PreviewList, PrimaryButton, SecondaryButton, SmallText, TextField } from "components.slint";
+import { JobState, LostRow, PreviewSection } from "state.slint";
 
 export global ReadyState {
     // There is a backup to come back to; without one the page asks for it.
     in-out property <bool> has-backup;
     // What the backup couldn't copy, one per line; empty when all of it is safe.
     in-out property <string> problems;
+    // "Check backup": 0 = the page itself, 1 = preview, 2 = checking / done
+    in-out property <int> check-stage;
+    in-out property <bool> check-preparing;
+    in-out property <bool> check-can-run;
+    in-out property <[PreviewSection]> check-preview;
+    // What the last check found; empty when this backup wasn't checked yet.
+    in-out property <string> check-result;
+    callback check-backup();
+    callback check-run();
+    callback check-done();
+    // The user's folders that aren't in the backup.
+    in-out property <[LostRow]> lost;
+    in-out property <string> lost-summary;
+    in-out property <string> lost-more;
+    in-out property <bool> lost-busy;
+    callback open-lost(int);
+    // The checklist. The user ticks it; nothing here is saved or checked.
+    in-out property <bool> did-sync;
+    in-out property <bool> did-logins;
+    in-out property <bool> did-wifi;
+    in-out property <bool> did-key;
+    // The backup has the Wi-Fi networks, so that one is done.
+    in-out property <bool> wifi-saved;
+    // How many are still open.
+    out property <int> checklist-open: (root.did-sync ? 0 : 1) + (root.did-logins ? 0 : 1) + (root.did-wifi || root.wifi-saved ? 0 : 1) + (root.did-key || !root.backup-encrypted ? 0 : 1);
     // The way to reinstall that is shown: 0 = ISO, 1 = Reset this PC, 2 = USB.
     in-out property <int> way;
     in-out property <string> summary;
@@ -486,10 +511,126 @@ component UsbWay inherits HorizontalLayout {
     }
 }
 
-export component ReadyScreen inherits Page {
+component Todo inherits VerticalLayout {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> done;
+    in property <bool> enabled: true;
+    callback toggled;
+    spacing: 2px;
+    Check {
+        text: root.text;
+        checked: root.done;
+        enabled: root.enabled;
+        toggled => {
+            root.toggled();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 28px;
+        SmallText {
+            text: root.detail;
+        }
+    }
+}
+
+// What NGplus can't save or see for itself.
+component Checklist inherits Panel {
+    title: @tr("Before you start");
+    text: @tr("NGplus can't check these for you.");
+
+    Todo {
+        text: @tr("My browser is synced");
+        detail: @tr("Or its bookmarks and passwords are exported to another drive.");
+        done: ReadyState.did-sync;
+        toggled => {
+            ReadyState.did-sync = !ReadyState.did-sync;
+        }
+    }
+
+    Todo {
+        text: @tr("I can sign in without this PC");
+        detail: @tr("Password manager, email and two-factor codes work on your phone.");
+        done: ReadyState.did-logins;
+        toggled => {
+            ReadyState.did-logins = !ReadyState.did-logins;
+        }
+    }
+
+    Todo {
+        text: @tr("I know my Wi-Fi password");
+        detail: ReadyState.wifi-saved ? @tr("It's in your backup.") : @tr("Or a network cable is plugged in. Restore needs the internet.");
+        done: ReadyState.did-wifi || ReadyState.wifi-saved;
+        enabled: !ReadyState.wifi-saved;
+        toggled => {
+            ReadyState.did-wifi = !ReadyState.did-wifi;
+        }
+    }
+
+    if ReadyState.backup-encrypted: Todo {
+        text: @tr("My BitLocker key is saved elsewhere");
+        detail: @tr("Without it the backup can't be opened after the reset.");
+        done: ReadyState.did-key;
+        toggled => {
+            ReadyState.did-key = !ReadyState.did-key;
+        }
+    }
+}
+
+component NotInBackup inherits Panel {
     callback go-back-up;
+    title: @tr("Not in your backup");
+
+    if ReadyState.lost.length > 0: SmallText {
+        text: @tr("The reset wipes these: {}", ReadyState.lost-summary);
+        color: Theme.warning;
+    }
+
+    if ReadyState.lost-busy && ReadyState.lost.length == 0: BusyLine {
+        text: @tr("Looking for your files…");
+    }
+    if !ReadyState.lost-busy && ReadyState.lost.length == 0: SmallText {
+        text: @tr("Nothing else of yours found on the Windows drive.");
+    }
+    if ReadyState.lost.length > 0: LostList {
+        rows: ReadyState.lost;
+        open(i) => {
+            ReadyState.open-lost(i);
+        }
+    }
+    if ReadyState.lost-more != "": SmallText {
+        text: ReadyState.lost-more;
+    }
+    if ReadyState.lost.length > 0: HorizontalLayout {
+        alignment: start;
+        LinkButton {
+            text: @tr("Add them on the Back up page");
+            clicked => {
+                root.go-back-up();
+            }
+        }
+    }
+}
+
+component CheckButton inherits VerticalLayout {
+    alignment: center;
+    SecondaryButton {
+        text: ReadyState.check-result == "" ? @tr("Check backup…") : @tr("Check again…");
+        label: @tr("Check backup");
+        enabled: !JobState.locked;
+        clicked => {
+            ReadyState.check-backup();
+        }
+    }
+}
+
+component ReadyPage inherits VerticalLayout {
+    callback go-back-up;
+    spacing: 20px;
 
     PageHeader {
+
         title: ReadyState.has-backup ? @tr("Ready to reset") : @tr("Back up first");
         subtitle: ReadyState.has-backup ? @tr("Choose how to reinstall Windows. NGplus helps you start; Windows does the rest.") : @tr("A reset wipes the Windows drive, and NGplus hasn't saved anything on this PC yet.");
     }
@@ -512,19 +653,32 @@ export component ReadyScreen inherits Page {
     if ReadyState.has-backup && ReadyState.problems == "": Notice {
         kind: "success";
         title: @tr("Your progress is saved");
-        text: ReadyState.summary;
+        text: ReadyState.summary + (ReadyState.check-result != "" ? "\n" + ReadyState.check-result : "");
+        CheckButton { }
     }
 
     if ReadyState.has-backup && ReadyState.problems != "": Notice {
         kind: "warning";
         title: @tr("Saved, but not everything. The reset wipes what's missing.");
         text: ReadyState.summary + "\n" + ReadyState.problems;
+        CheckButton { }
     }
 
     if ReadyState.has-backup && ReadyState.backup-encrypted: Notice {
         kind: "warning";
         title: @tr("Your backup drive is encrypted with BitLocker");
         text: @tr("After the reset you need its recovery key (or its password) to open the backup. Save the key somewhere other than this PC first: account.microsoft.com/devices/recoverykey, or in an admin PowerShell run: manage-bde -protectors -get {}", ReadyState.backup-drive);
+    }
+
+    if ReadyState.has-backup: HorizontalLayout {
+        spacing: Theme.card-gap;
+        Checklist { }
+
+        NotInBackup {
+            go-back-up => {
+                root.go-back-up();
+            }
+        }
     }
 
     if ReadyState.has-backup: HorizontalLayout {
@@ -564,10 +718,60 @@ export component ReadyScreen inherits Page {
     if ReadyState.has-backup && ReadyState.way == 2: UsbWay { }
 }
 
+export component ReadyScreen inherits Page {
+    callback go-back-up;
+
+    if ReadyState.check-stage == 0: ReadyPage {
+        go-back-up => {
+            root.go-back-up();
+        }
+    }
+    if ReadyState.check-stage == 1: VerticalLayout {
+        spacing: 20px;
+        PageHeader {
+            title: @tr("Check the backup");
+            subtitle: @tr("Reads every file back from the backup drive and compares it with the one on this PC. It takes about as long as the backup did.");
+        }
+
+        if ReadyState.check-preparing: BusyLine {
+            text: @tr("Listing the files…");
+        }
+
+        PreviewList {
+            sections: ReadyState.check-preview;
+        }
+    }
+    if ReadyState.check-stage == 2: JobView {
+        running-title: @tr("Checking the backup…");
+        done-title: @tr("Backup checked");
+        subtitle: @tr("None of your files are changed, on this PC or in the backup.");
+    }
+}
+
 export component ReadyBar inherits VerticalLayout {
     vertical-stretch: 0;
-    if ReadyState.has-backup && ReadyState.way != 2: ActionBar {
-        text: JobState.locked ? @tr("Wait for the running job to finish before you reset.") : @tr("Your backup stays on {}. Close your other programs first.", ReadyState.backup-drive);
+    if ReadyState.check-stage == 1: PreviewBar {
+        note: @tr("Read-only: none of your files are changed.");
+        run-text: @tr("Start check");
+        preparing: ReadyState.check-preparing;
+        can-run: ReadyState.check-can-run;
+        back => {
+            ReadyState.check-done();
+        }
+        run => {
+            ReadyState.check-run();
+        }
+    }
+
+    if ReadyState.check-stage == 2: JobBar {
+        finished-text: @tr("Continue");
+        finished-clicked => {
+            ReadyState.check-done();
+        }
+    }
+
+    if ReadyState.check-stage == 0 && ReadyState.has-backup && ReadyState.way != 2: ActionBar {
+        text: JobState.locked ? @tr("Wait for the running job to finish before you reset.") : ReadyState.checklist-open == 1 ? @tr("One thing left under Before you start.") : ReadyState.checklist-open > 1 ? @tr("{} things left under Before you start.", ReadyState.checklist-open) : @tr("Your backup stays on {}. Close your other programs first.", ReadyState.backup-drive);
         if ReadyState.way == 0 && ReadyState.answer-stage == 0: PrimaryButton {
             // With the answer file in place, setup must be started with it.
             text: ReadyState.answer-present ? @tr("Preview setup") : ReadyState.iso-busy ? @tr("Starting…") : ReadyState.iso-mounted ? @tr("Start setup") : @tr("Mount & start setup");

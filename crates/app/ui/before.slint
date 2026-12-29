@@ -1,7 +1,7 @@
 import { ComboBox, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { ActionBar, BlockMeter, BusyLine, Card, CardTitle, Check, Chip, Divider, JobBar, JobView, LinkButton, MutedText, Notice, Page, PageHeader, PreviewBar, PreviewList, PrimaryButton, SmallText } from "components.slint";
-import { CategoryCard, CheckRow, DriveRow, PreviewSection } from "state.slint";
+import { ActionBar, BlockMeter, BusyLine, Card, CardTitle, Check, Chip, Divider, JobBar, JobView, LinkButton, LostList, MutedText, Notice, Page, PageHeader, PreviewBar, PreviewList, PrimaryButton, SmallText } from "components.slint";
+import { CategoryCard, CheckRow, DriveRow, LostRow, PreviewSection } from "state.slint";
 
 export global BeforeState {
     // 0 = choose, 1 = preview, 2 = backing up / done
@@ -20,6 +20,11 @@ export global BeforeState {
     in-out property <[CheckRow]> apps;
     in-out property <[CheckRow]> saves;
     in-out property <[CheckRow]> settings;
+    in-out property <[CheckRow]> extras;
+    // Folders on the Windows drive that aren't in the list.
+    in-out property <[LostRow]> lost;
+    in-out property <string> lost-summary;
+    in-out property <bool> lost-busy;
     in-out property <string> total;
     in-out property <bool> scanning;
     in-out property <bool> preparing;
@@ -31,8 +36,10 @@ export global BeforeState {
     callback select-drive(int);
     callback toggle-category(int);
     callback add-folder();
+    callback add-lost(int);
+    callback open-lost(int);
     callback toggle-folder(int);
-    // card key ("apps", "saves", "settings"), row index
+    // card key ("apps", "saves", "settings", "app-settings"), row index
     callback toggle-item(string, int);
     callback set-open(string, bool);
     // Tick (true) or untick every item in a card's list.
@@ -69,7 +76,7 @@ component ItemRow inherits HorizontalLayout {
     }
 }
 
-// One kind of thing to save: apps, game saves, folders or settings.
+// One kind of thing to save: apps, game saves, folders, settings ...
 component CategoryView inherits VerticalLayout {
     in property <CategoryCard> card;
     in property <[CheckRow]> rows;
@@ -255,7 +262,7 @@ export component BeforeScreen inherits Page {
                             if i > 0: Divider { }
                             CategoryView {
                                 card: card;
-                                rows: card.key == "folders" ? BeforeState.folders : card.key == "apps" ? BeforeState.apps : card.key == "saves" ? BeforeState.saves : BeforeState.settings;
+                                rows: card.key == "folders" ? BeforeState.folders : card.key == "apps" ? BeforeState.apps : card.key == "saves" ? BeforeState.saves : card.key == "settings" ? BeforeState.settings : BeforeState.extras;
                                 toggled => {
                                     BeforeState.toggle-category(i);
                                 }
@@ -286,6 +293,7 @@ export component BeforeScreen inherits Page {
                 preferred-width: 150px;
                 min-width: 250px;
                 alignment: start;
+                spacing: Theme.card-gap;
                 Card {
                     VerticalLayout {
                         padding: Theme.card-padding;
@@ -329,6 +337,42 @@ export component BeforeScreen inherits Page {
 
                         SmallText {
                             text: BeforeState.target != "" ? BeforeState.target : @tr("Pick a drive that stays out of the reset: a second one in this PC, or a USB drive.");
+                        }
+                    }
+                }
+
+                Card {
+                    VerticalLayout {
+                        padding: Theme.card-padding;
+                        padding-top: 14px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 4px;
+                            CardTitle {
+                                text: @tr("Not in your backup");
+                            }
+
+                            if BeforeState.lost.length > 0: SmallText {
+                                text: @tr("The reset wipes these: {}", BeforeState.lost-summary);
+                                color: Theme.warning;
+                            }
+                        }
+
+                        if BeforeState.lost-busy: BusyLine {
+                            text: @tr("Looking for your files…");
+                        }
+                        if !BeforeState.lost-busy && BeforeState.lost.length == 0: SmallText {
+                            text: @tr("Nothing else of yours found on the Windows drive.");
+                        }
+                        if BeforeState.lost.length > 0: LostList {
+                            rows: BeforeState.lost;
+                            adding: true;
+                            open(i) => {
+                                BeforeState.open-lost(i);
+                            }
+                            add(i) => {
+                                BeforeState.add-lost(i);
+                            }
                         }
                     }
                 }

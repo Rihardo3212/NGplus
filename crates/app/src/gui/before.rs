@@ -4,13 +4,16 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use ngplus_core::apps::AppsBackup;
 use ngplus_core::backup_dir::{BackupDir, ago, check_location, plural};
+use ngplus_core::extras::ExtrasBackup;
 use ngplus_core::folders::{self, FoldersBackup};
 use ngplus_core::job::{self, JobLog, Preview, PreviewItem, Step};
 use ngplus_core::launchers::LaunchersBackup;
+use ngplus_core::leftovers::{self, Leftover};
 use ngplus_core::paths::{contract_env, format_bytes};
 use ngplus_core::plan::{FinishBackup, Part};
 use ngplus_core::profile::{FolderSpec, Profile};
@@ -22,13 +25,14 @@ use slint::{ComponentHandle, Model, SharedString};
 
 use super::util::{card, chips, model, section, strings, sync_model};
 use super::{jobrun, ready, refresh_home};
-use crate::{AppWindow, BeforeState, CheckRow, DriveRow};
+use crate::{AppWindow, BeforeState, CheckRow, DriveRow, LostRow};
 
-const CARDS: [(Part, &str); 4] = [
+const CARDS: [(Part, &str); 5] = [
     (Part::Apps, "Apps"),
     (Part::Saves, "Game saves"),
     (Part::Folders, "Folders"),
     (Part::Settings, "Settings"),
+    (Part::Extras, "App settings"),
 ];
 
 type Slot<T> = Arc<Mutex<Option<T>>>;
@@ -43,22 +47,15 @@ struct FolderChoice {
 
 impl FolderChoice {
     fn key(&self) -> String {
-        folder_key(&self.spec)
+        self.spec.key()
     }
-}
-
-fn folder_key(spec: &FolderSpec) -> String {
-    spec.expanded_path()
-        .to_string_lossy()
-        .trim_end_matches('\\')
-        .to_lowercase()
 }
 
 struct Before {
     drives: Vec<Drive>,
     backup: Option<BackupDir>,
     profile: Profile,
-    checked: [bool; 4],
+    checked: [bool; CARDS.len()],
     apps_step: Slot<AppsBackup>,
     apps_preview: PreviewResult,
     saves_step: Slot<SavesBackup>,
@@ -75,10 +72,22 @@ struct Before {
     /// (name, size) for game saves.
     apps_choices: Vec<(String, String)>,
     settings_choices: Vec<(String, String)>,
+    extras_step: Slot<ExtrasBackup>,
+    extras_preview: PreviewResult,
+    /// (id, name, size)
+    extras_choices: Vec<(String, String, String)>,
+    /// How many Wi-Fi networks this PC knows.
+    networks: usize,
+    /// Save them with their passwords. Never remembered, so it's always the
+    /// user who turns it on.
+    wifi: bool,
+    /// Folders on the Windows drive that no folder in the list covers.
+    lost: Vec<Leftover>,
+    lost_busy: bool,
     /// Items the user unticked (kept in settings).
     left_out: LeftOut,
     /// Which cards show their list, in CARDS order.
-    open: [bool; 4],
+    open: [bool; CARDS.len()],
     folders: Vec<FolderChoice>,
     /// (files, bytes) per folder key; `None` = the folder doesn't exist.
     /// Missing key = still counting.
@@ -96,6 +105,48 @@ struct Before {
     backup_ok: bool,
 }
 
+impl Before {
+    fn new() -> Self {
+        Before {
+            drives: Vec::new(),
+            backup: None,
+            profile: Profile::built_in_default(),
+            checked: [true; CARDS.len()],
+            apps_step: Arc::new(Mutex::new(None)),
+            apps_preview: None,
+            saves_step: Arc::new(Mutex::new(None)),
+            saves_preview: None,
+            saves_info: None,
+            launchers_step: Arc::new(Mutex::new(None)),
+            launchers_preview: None,
+            launcher_games: 0,
+            settings_step: Arc::new(Mutex::new(None)),
+            settings_preview: None,
+            settings_names: Vec::new(),
+            apps_choices: Vec::new(),
+            settings_choices: Vec::new(),
+            extras_step: Arc::new(Mutex::new(None)),
+            extras_preview: None,
+            extras_choices: Vec::new(),
+            networks: 0,
+            wifi: false,
+            lost: Vec::new(),
+            lost_busy: false,
+            left_out: LeftOut::default(),
+            open: [false; CARDS.len()],
+            folders: Vec::new(),
+            folder_info: HashMap::new(),
+            folder_message: String::new(),
+            folders_step: Arc::new(Mutex::new(None)),
+            folders_preview: None,
+            preview_gen: 0,
+            scanning: 0,
+            scanned: false,
+            backup_ok: false,
+        }
+    }
+}
+
 /// What the saves scan found, for the card.
 #[derive(Clone)]
 struct SavesInfo {
@@ -109,36 +160,7 @@ struct SavesInfo {
 }
 
 thread_local! {
-    static STATE: RefCell<Before> = RefCell::new(Before {
-        drives: Vec::new(),
-        backup: None,
-        profile: Profile::built_in_default(),
-        checked: [true; 4],
-        apps_step: Arc::new(Mutex::new(None)),
-        apps_preview: None,
-        saves_step: Arc::new(Mutex::new(None)),
-        saves_preview: None,
-        saves_info: None,
-        launchers_step: Arc::new(Mutex::new(None)),
-        launchers_preview: None,
-        launcher_games: 0,
-        settings_step: Arc::new(Mutex::new(None)),
-        settings_preview: None,
-        settings_names: Vec::new(),
-        apps_choices: Vec::new(),
-        settings_choices: Vec::new(),
-        left_out: LeftOut::default(),
-        open: [false; 4],
-        folders: Vec::new(),
-        folder_info: HashMap::new(),
-        folder_message: String::new(),
-        folders_step: Arc::new(Mutex::new(None)),
-        folders_preview: None,
-        preview_gen: 0,
-        scanning: 0,
-        scanned: false,
-        backup_ok: false,
-    });
+    static STATE: RefCell<Before> = RefCell::new(Before::new());
 }
 
 fn with<R>(f: impl FnOnce(&mut Before) -> R) -> R {
@@ -170,6 +192,28 @@ pub fn init(ui: &AppWindow) {
                 s.folder_info.clear();
             });
             scan(&ui);
+            scan_lost(&ui);
+        }
+    });
+
+    let weak = ui.as_weak();
+    state.on_add_lost(move |index| {
+        if let Some(ui) = weak.upgrade() {
+            let spec = with(|s| visible_lost(s).get(index as usize).and_then(|l| l.spec()));
+            if let Some(spec) = spec {
+                add_spec(&ui, spec);
+            }
+        }
+    });
+
+    state.on_open_lost(move |index| {
+        let path = with(|s| {
+            visible_lost(s)
+                .get(index as usize)
+                .map(|l| l.path.display().to_string())
+        });
+        if let Some(path) = path {
+            super::open_url(&path);
         }
     });
 
@@ -293,6 +337,69 @@ pub fn on_enter(ui: &AppWindow) {
     });
     refresh_drives(ui);
     scan(ui);
+    scan_lost(ui);
+}
+
+/// Looks for the user's folders that aren't in the list, in the background.
+/// What was found before stays on the page meanwhile.
+fn scan_lost(ui: &AppWindow) {
+    let kept: Option<Vec<PathBuf>> = with(|s| {
+        (!std::mem::replace(&mut s.lost_busy, true))
+            .then(|| s.folders.iter().map(|f| f.spec.expanded_path()).collect())
+    });
+    let Some(kept) = kept else { return };
+    render(ui);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let list = leftovers::Places::this_pc()
+            .map(|p| leftovers::find(&p, &kept, &AtomicBool::new(false)))
+            .unwrap_or_default();
+        tracing::info!(folders = list.len(), "not in the backup");
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            with(|s| {
+                s.lost = list;
+                s.lost_busy = false;
+            });
+            render(&ui);
+        });
+    });
+}
+
+/// What's left after the folders added since the last look.
+fn visible_lost(s: &Before) -> Vec<&Leftover> {
+    let listed: Vec<String> = s.folders.iter().map(|f| f.key()).collect();
+    s.lost
+        .iter()
+        .filter(|l| {
+            let path = l.path.to_string_lossy().to_lowercase();
+            l.spec().is_none()
+                || !listed.iter().any(|k| {
+                    path.strip_prefix(k.as_str())
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+                })
+        })
+        .collect()
+}
+
+pub(super) fn lost_row(l: &Leftover) -> LostRow {
+    LostRow {
+        label: super::util::soft_breaks(&l.name).into(),
+        detail: l.describe().into(),
+        note: l.note.as_str().into(),
+        name: l.name.as_str().into(),
+        can_add: l.spec().is_some(),
+    }
+}
+
+/// "3 folders · 1.6 GB", for the card and the preview.
+pub(super) fn lost_summary(list: &[&Leftover]) -> String {
+    let (files, bytes) = list
+        .iter()
+        .fold((0, 0), |(f, b), l| (f + l.files, b + l.bytes));
+    if files == 0 {
+        return String::new();
+    }
+    format!("{} · {}", format_bytes(bytes), plural(files, "file"))
 }
 
 /// Profile folders plus the ones added earlier, keeping ticks the user
@@ -303,7 +410,7 @@ fn load_folders(s: &mut Before, settings: &Settings) {
     let profile = s.profile.folders.iter().map(|f| (f, false));
     let extra = settings.extra_folders.iter().map(|f| (f, true));
     for (spec, is_extra) in profile.chain(extra) {
-        let key = folder_key(spec);
+        let key = spec.key();
         if list.iter().any(|f| f.key() == key) {
             continue;
         }
@@ -364,6 +471,11 @@ fn toggle_item(ui: &AppWindow, key: &str, index: usize) {
                 let (id, _) = s.settings_choices.get(index)?.clone();
                 flip(&mut s.left_out.settings, &id);
             }
+            "app-settings" => match s.extras_choices.get(index).cloned() {
+                Some((id, _, _)) => flip(&mut s.left_out.extras, &id),
+                // The row after the apps.
+                None => s.wifi = !s.wifi && s.networks > 0,
+            },
             _ => return None,
         }
         refresh_previews(s);
@@ -396,6 +508,14 @@ fn set_all(ui: &AppWindow, key: &str, on: bool) {
                 s.settings_choices
                     .iter()
                     .map(|(id, _)| id.clone())
+                    .collect(),
+            ),
+            // Not the Wi-Fi passwords: those are ticked on their own.
+            "app-settings" => (
+                &mut s.left_out.extras,
+                s.extras_choices
+                    .iter()
+                    .map(|(id, _, _)| id.clone())
                     .collect(),
             ),
             _ => return None,
@@ -452,6 +572,39 @@ fn refresh_previews(s: &mut Before) {
         step.set_left_out(s.left_out.settings.clone());
         s.settings_preview = Some(step.preview().map_err(|e| e.to_string()));
     }
+    if let Some(step) = s
+        .extras_step
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        step.set_left_out(s.left_out.extras.clone());
+        step.set_wifi(s.wifi);
+        s.extras_preview = Some(step.preview().map_err(|e| e.to_string()));
+    }
+}
+
+fn extras_rows(s: &Before) -> Vec<CheckRow> {
+    let mut rows: Vec<CheckRow> = s
+        .extras_choices
+        .iter()
+        .map(|(id, name, size)| {
+            let out = is_in(&s.left_out.extras, id);
+            check_row(id, name, if out { "left out" } else { size }, out)
+        })
+        .collect();
+    if s.networks > 0 {
+        rows.push(CheckRow {
+            warn: false,
+            ..check_row(
+                "wifi",
+                "Wi-Fi networks and passwords",
+                &plural(s.networks, "network"),
+                !s.wifi,
+            )
+        });
+    }
+    rows
 }
 
 fn apps_rows(s: &Before) -> Vec<CheckRow> {
@@ -610,21 +763,26 @@ fn scan(ui: &AppWindow) {
         s.saves_info = None;
         s.launchers_preview = None;
         s.settings_preview = None;
+        s.extras_preview = None;
         let saves = s.profile.saves.enabled && Part::Saves.available();
-        s.scanning = if saves { 4 } else { 3 };
+        s.scanning = if saves { 5 } else { 4 };
         Some((
             s.profile.apps.skip.clone(),
             s.apps_step.clone(),
             saves.then(|| s.saves_step.clone()),
             s.settings_step.clone(),
             s.launchers_step.clone(),
-            s.left_out.clone(),
+            s.extras_step.clone(),
+            (s.left_out.clone(), s.wifi),
         ))
     });
-    let Some((skip, apps_slot, saves_slot, settings_slot, launchers_slot, left_out)) = start else {
+    let Some((skip, apps_slot, saves_slot, settings_slot, launchers_slot, extras_slot, chosen)) =
+        start
+    else {
         scan_folder_sizes(ui);
         return;
     };
+    let (left_out, wifi) = chosen;
     render(ui);
 
     // The backup folder is set when the user starts; any path works for scanning.
@@ -709,6 +867,27 @@ fn scan(ui: &AppWindow) {
     });
 
     let weak = ui.as_weak();
+    let left_extras = left_out.extras;
+    std::thread::spawn(move || {
+        let mut step = ExtrasBackup::new(BackupDir::new("."));
+        step.set_left_out(left_extras);
+        step.set_wifi(wifi);
+        let preview = step.preview().map_err(|e| e.to_string());
+        let choices = step.choices();
+        let networks = step.networks();
+        put(&extras_slot, step);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            with(|s| {
+                s.extras_preview = Some(preview);
+                s.extras_choices = choices;
+                s.networks = networks;
+                s.wifi &= networks > 0;
+            });
+            scan_done(&ui);
+        });
+    });
+
+    let weak = ui.as_weak();
     let left_settings = left_out.settings;
     std::thread::spawn(move || {
         let mut step = SettingsBackup::new(BackupDir::new("."));
@@ -762,13 +941,13 @@ fn scan_folder_sizes(ui: &AppWindow) {
                     .ok();
                 match exclude {
                     Some(ex) => {
-                        let scan = folders::scan(&root, &ex);
+                        let scan = folders::scan_source(&root, &ex);
                         (scan.files.len(), scan.bytes())
                     }
                     None => (0, 0),
                 }
             });
-            let key = folder_key(&spec);
+            let key = spec.key();
             let alive = weak
                 .upgrade_in_event_loop(move |ui| {
                     with(|s| s.folder_info.insert(key, info));
@@ -838,9 +1017,14 @@ fn added_folder(ui: &AppWindow, path: PathBuf) {
         path: contract_env(&path.to_string_lossy()),
         exclude: Vec::new(),
     };
+    add_spec(ui, spec);
+}
+
+/// Puts a folder in the list and counts it.
+fn add_spec(ui: &AppWindow, spec: FolderSpec) {
     with(|s| {
         s.folder_message.clear();
-        let key = folder_key(&spec);
+        let key = spec.key();
         match s.folders.iter_mut().find(|f| f.key() == key) {
             // An unticked one: just tick it again.
             Some(f) => f.checked = true,
@@ -1111,6 +1295,56 @@ fn settings_card(c: &mut crate::CategoryCard, s: &Before) {
     }
 }
 
+fn extras_card(c: &mut crate::CategoryCard, s: &Before) {
+    match &s.extras_preview {
+        None => c.busy = true,
+        Some(Err(e)) => c.error = e.as_str().into(),
+        Some(Ok(_)) => {
+            let names: Vec<String> = s
+                .extras_choices
+                .iter()
+                .filter(|(id, _, _)| !is_in(&s.left_out.extras, id))
+                .map(|(_, name, _)| name.clone())
+                .collect();
+            let all = s.extras_choices.len();
+            let left = all - names.len();
+            c.count = if left > 0 {
+                format!("{} of {all}", names.len())
+            } else {
+                format!("{all} found")
+            }
+            .into();
+            let (chips, more) = chips(&names, 4);
+            c.chips = chips;
+            c.more = more;
+            c.can_open = all > 0 || s.networks > 0;
+            c.note = if all == 0 && s.networks == 0 {
+                "Notes and settings of apps such as Sticky Notes, OBS and Notepad++. None found here."
+            } else if s.networks > 0 && !s.wifi {
+                "Notes and settings of apps. Wi-Fi passwords are not saved unless you tick them in the list."
+            } else {
+                "Notes and settings of apps, put back after the apps."
+            }
+            .into();
+            if s.wifi {
+                add_warn(
+                    c,
+                    "Wi-Fi passwords are saved as readable text: anyone who gets the backup drive can read them".into(),
+                );
+            }
+            if left > 0 {
+                add_warn(
+                    c,
+                    format!(
+                        "{} left out: settings wiped in the reset",
+                        plural(left, "app")
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// Whether a ticked part can actually be backed up.
 fn part_ok(s: &Before, part: Part) -> bool {
     match part {
@@ -1130,13 +1364,20 @@ fn part_ok(s: &Before, part: Part) -> bool {
             count > 0 || counting
         }
         Part::Settings => !matches!(s.settings_preview, Some(Err(_))),
+        Part::Extras => {
+            let chosen = s
+                .extras_choices
+                .iter()
+                .any(|(id, _, _)| !is_in(&s.left_out.extras, id));
+            matches!(s.extras_preview, Some(Ok(_))) && (chosen || s.wifi)
+        }
         _ => false,
     }
 }
 
 fn render(ui: &AppWindow) {
     let state = ui.global::<BeforeState>();
-    let (cards, rows, can_continue, scanning) = with(|s| {
+    let (cards, rows, can_continue, scanning, lost) = with(|s| {
         let mut cards = Vec::new();
         for (i, (part, title)) in CARDS.iter().enumerate() {
             let mut c = card(part.key(), title, part.available(), s.checked[i]);
@@ -1146,6 +1387,7 @@ fn render(ui: &AppWindow) {
                     Part::Saves => saves_card(&mut c, s),
                     Part::Folders => folders_card(&mut c, s),
                     Part::Settings => settings_card(&mut c, s),
+                    Part::Extras => extras_card(&mut c, s),
                     _ => {}
                 }
             }
@@ -1160,18 +1402,29 @@ fn render(ui: &AppWindow) {
                 apps_rows(s),
                 saves_rows(s),
                 settings_rows(s),
+                extras_rows(s),
             ],
             s.backup.is_some() && any,
             s.scanning > 0,
+            {
+                let list = visible_lost(s);
+                let rows: Vec<LostRow> = list.iter().map(|l| lost_row(l)).collect();
+                (rows, lost_summary(&list), s.lost_busy)
+            },
         )
     });
-    let [folders, apps, saves, settings] = rows;
+    let [folders, apps, saves, settings, extras] = rows;
+    let (lost, lost_summary, lost_busy) = lost;
+    state.set_lost_summary(lost_summary.into());
+    state.set_lost_busy(lost_busy);
+    sync_model(state.get_lost(), lost, |m| state.set_lost(m));
     // Update in place, so ticking a row doesn't scroll anything back up.
     sync_model(state.get_categories(), cards, |m| state.set_categories(m));
     sync_model(state.get_folders(), folders, |m| state.set_folders(m));
     sync_model(state.get_apps(), apps, |m| state.set_apps(m));
     sync_model(state.get_saves(), saves, |m| state.set_saves(m));
     sync_model(state.get_settings(), settings, |m| state.set_settings(m));
+    sync_model(state.get_extras(), extras, |m| state.set_extras(m));
     state.set_can_continue(can_continue);
     state.set_scanning(scanning);
     let total = with(|s| match &s.backup {
@@ -1262,6 +1515,11 @@ fn show_preview(ui: &AppWindow) {
         add(Part::Saves, "Game saves", &s.saves_preview);
         add(Part::Folders, "Folders", &s.folders_preview);
         add(Part::Settings, "Settings", &s.settings_preview);
+        add(Part::Extras, "App settings", &s.extras_preview);
+        let lost = visible_lost(s);
+        if !lost.is_empty() {
+            out.insert(0, section("Not in this backup", &Ok(lost_preview(&lost))));
+        }
         state.set_can_run(can_run);
         if parts.contains(&Part::Saves)
             && let Some(p) = &s.launchers_preview
@@ -1280,10 +1538,21 @@ fn show_preview(ui: &AppWindow) {
     check_drive(ui);
 }
 
+/// The folders the reset would wipe, on top of the preview.
+fn lost_preview(list: &[&Leftover]) -> Preview {
+    Preview {
+        summary: "The reset wipes these".into(),
+        items: list
+            .iter()
+            .map(|l| PreviewItem::new(job::ItemKind::Warning, &l.name, l.describe()))
+            .collect(),
+    }
+}
+
 /// Checks the backup drive (room for the backup, BitLocker) off the UI
 /// thread and puts any warnings at the top of the preview.
 fn check_drive(ui: &AppWindow) {
-    let Some((gen_, backup, profile, saves, folders)) = with(|s| {
+    let Some((gen_, backup, profile, saves, folders, extras)) = with(|s| {
         let backup = s.backup.clone()?;
         let parts = chosen_parts(s);
         let wanted = |p: Part| parts.contains(&p) && part_ok(s, p);
@@ -1291,7 +1560,9 @@ fn check_drive(ui: &AppWindow) {
         let folders = (wanted(Part::Folders)
             && s.folders_preview.as_ref().is_some_and(|p| p.is_ok()))
         .then(|| s.folders_step.clone());
-        Some((s.preview_gen, backup, s.profile.clone(), saves, folders))
+        let extras = wanted(Part::Extras).then(|| s.extras_step.clone());
+        let profile = s.profile.clone();
+        Some((s.preview_gen, backup, profile, saves, folders, extras))
     }) else {
         return;
     };
@@ -1309,6 +1580,12 @@ fn check_drive(ui: &AppWindow) {
         {
             step.set_backup(backup.clone());
             needs.extend(step.space_needed().into_iter().map(|n| (1, n)));
+        }
+        if let Some(slot) = &extras
+            && let Some(step) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+        {
+            step.set_backup(backup.clone());
+            needs.extend(step.space_needed().into_iter().map(|n| (3, n)));
         }
         // The NGplus copy goes there too.
         let finish = FinishBackup::new(backup.clone(), profile);
@@ -1349,7 +1626,8 @@ fn run(ui: &AppWindow) {
         // next one isn't there, would be missing from the next try too.
         let missing = (wanted(Part::Apps) && is_empty(&s.apps_step))
             || (wanted(Part::Saves) && is_empty(&s.saves_step))
-            || (wanted(Part::Settings) && is_empty(&s.settings_step));
+            || (wanted(Part::Settings) && is_empty(&s.settings_step))
+            || (wanted(Part::Extras) && is_empty(&s.extras_step));
         if missing {
             s.scanned = false;
             return None;
@@ -1380,6 +1658,11 @@ fn run(ui: &AppWindow) {
         }
         if wanted(Part::Settings) {
             let mut step = take(&s.settings_step)?;
+            step.set_backup(backup.clone());
+            steps.push(Box::new(step));
+        }
+        if wanted(Part::Extras) {
+            let mut step = take(&s.extras_step)?;
             step.set_backup(backup.clone());
             steps.push(Box::new(step));
         }
@@ -1424,36 +1707,36 @@ mod tests {
     use super::*;
 
     fn state() -> Before {
-        Before {
-            drives: Vec::new(),
-            backup: None,
-            profile: Profile::built_in_default(),
-            checked: [true; 4],
-            apps_step: Arc::new(Mutex::new(None)),
-            apps_preview: None,
-            saves_step: Arc::new(Mutex::new(None)),
-            saves_preview: None,
-            saves_info: None,
-            launchers_step: Arc::new(Mutex::new(None)),
-            launchers_preview: None,
-            launcher_games: 0,
-            settings_step: Arc::new(Mutex::new(None)),
-            settings_preview: None,
-            settings_names: Vec::new(),
-            apps_choices: Vec::new(),
-            settings_choices: Vec::new(),
-            left_out: LeftOut::default(),
-            open: [false; 4],
-            folders: Vec::new(),
-            folder_info: HashMap::new(),
-            folder_message: String::new(),
-            folders_step: Arc::new(Mutex::new(None)),
-            folders_preview: None,
-            preview_gen: 0,
-            scanning: 0,
-            scanned: false,
-            backup_ok: false,
+        Before::new()
+    }
+
+    #[test]
+    fn an_added_folder_leaves_the_not_in_the_backup_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("Users").join("Alex");
+        for name in ["Projects", "Music"] {
+            std::fs::create_dir_all(home.join(name)).unwrap();
+            std::fs::write(home.join(name).join("a.txt"), "123").unwrap();
         }
+        let places = leftovers::Places {
+            drive: dir.path().to_path_buf(),
+            home,
+            ..Default::default()
+        };
+        let mut s = state();
+        s.lost = leftovers::find(&places, &[], &AtomicBool::new(false));
+        let names = |s: &Before| -> Vec<String> {
+            visible_lost(s).iter().map(|l| l.name.clone()).collect()
+        };
+        assert_eq!(names(&s), ["Music", "Projects"]);
+        assert_eq!(lost_summary(&visible_lost(&s)), "6 B · 2 files");
+        let spec = s.lost[1].spec().unwrap();
+        s.folders.push(FolderChoice {
+            spec,
+            checked: true,
+            extra: true,
+        });
+        assert_eq!(names(&s), ["Music"]);
     }
 
     #[test]

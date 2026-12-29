@@ -43,9 +43,14 @@ pub enum Command {
         /// Drive letter (D:) or backup folder.
         #[arg(long)]
         to: String,
-        /// Only these parts, comma separated: apps,saves,folders,settings.
+        /// Only these parts, comma separated: apps,saves,folders,settings,
+        /// app-settings.
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
+        /// Also save the Wi-Fi networks with their passwords. The passwords
+        /// can be read by anyone who gets the backup drive.
+        #[arg(long)]
+        wifi: bool,
         /// Show what would happen and stop.
         #[arg(long)]
         preview: bool,
@@ -53,13 +58,32 @@ pub enum Command {
         #[arg(long, short)]
         yes: bool,
     },
+    /// Read a backup back from its drive and compare it with the files on
+    /// this PC. Read-only; do this before a reset.
+    Check {
+        /// Backup folder, e.g. D:\NewGamePlus. Found automatically if left out.
+        #[arg(long)]
+        from: Option<PathBuf>,
+        #[arg(long)]
+        preview: bool,
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Folders with your files on the Windows drive that aren't in the
+    /// backup, so a reset would wipe them. Read-only.
+    Missing {
+        /// Backup folder. Found automatically if left out; without a backup
+        /// the folders of your profile count.
+        #[arg(long)]
+        from: Option<PathBuf>,
+    },
     /// Restore from a backup folder.
     Restore {
         /// Backup folder, e.g. D:\NewGamePlus. Found automatically if left out.
         #[arg(long)]
         from: Option<PathBuf>,
-        /// Only these parts, comma separated: apps,saves,folders,settings,drivers,debloat,
-        /// snapshot. Add old-windows to remove C:\Windows.old at the end (only if
+        /// Only these parts, comma separated: apps,saves,folders,settings,app-settings,
+        /// drivers,debloat,snapshot. Add old-windows to remove C:\Windows.old at the end (only if
         /// everything else worked; it can't be undone).
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
@@ -278,6 +302,58 @@ pub enum ProfileAction {
     Check { file: PathBuf },
 }
 
+/// The backup in `from`, or the newest one on any drive.
+fn backup_or_found(from: Option<PathBuf>) -> anyhow::Result<BackupDir> {
+    let backup = match from {
+        Some(path) => BackupDir::new(path),
+        None => ngplus_core::backup_dir::find_backups()
+            .into_iter()
+            .next()
+            .map(|f| f.dir)
+            .context("no NewGamePlus backup found on any drive; use --from")?,
+    };
+    if !backup.exists() {
+        bail!(
+            "{} is not a NGplus backup (no manifest.toml)",
+            backup.root().display()
+        );
+    }
+    Ok(backup)
+}
+
+fn print_missing(settings: &Settings, from: Option<PathBuf>) -> anyhow::Result<()> {
+    use ngplus_core::leftovers;
+    let kept = match backup_or_found(from.clone()) {
+        Ok(backup) => {
+            println!("Compared with the backup in {}", backup.root().display());
+            leftovers::kept_by(&backup)
+        }
+        Err(e) if from.is_some() => return Err(e),
+        Err(_) => {
+            println!("No backup yet; compared with the folders NGplus would back up");
+            settings
+                .folders_to_back_up(&settings.load_profile())
+                .iter()
+                .map(|f| f.expanded_path())
+                .collect()
+        }
+    };
+    let places = leftovers::Places::this_pc().context("no user folder")?;
+    let list = leftovers::find(&places, &kept, &AtomicBool::new(false));
+    if list.is_empty() {
+        println!("Nothing of yours is left out.");
+        return Ok(());
+    }
+    for l in &list {
+        println!("  ! {}  {}", l.name, l.describe());
+        if !l.note.is_empty() {
+            println!("      {}", l.note);
+        }
+    }
+    println!("A reset wipes these. Add them on the Back up page or in your profile.");
+    Ok(())
+}
+
 fn talon_missing() -> String {
     let settings = ngplus_core::settings::Settings::load();
     settings.talon.removed(None).unwrap_or_else(|| {
@@ -316,6 +392,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
         Command::Backup {
             to,
             only,
+            wifi,
             preview,
             yes,
         } => {
@@ -327,14 +404,34 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
             ngplus_core::backup_dir::check_location(&backup)?;
             let parts = parse_parts(
                 &only,
-                &[Part::Apps, Part::Saves, Part::Folders, Part::Settings],
+                &[
+                    Part::Apps,
+                    Part::Saves,
+                    Part::Folders,
+                    Part::Settings,
+                    Part::Extras,
+                ],
             )?;
+            if wifi && !parts.contains(&Part::Extras) {
+                bail!("--wifi is saved with app-settings; add app-settings to --only");
+            }
             let steps = plan::backup_steps(&plan::BackupOptions {
                 backup: backup.clone(),
+                folders: settings.folders_to_back_up(&profile),
                 profile,
                 parts,
+                wifi,
             });
             run_steps(steps, preview, yes, Some(&backup), "backup")
+        }
+        Command::Check { from, preview, yes } => {
+            let backup = backup_or_found(from)?;
+            let step = ngplus_core::verify::CheckBackup::new(backup.clone());
+            run_steps(vec![Box::new(step)], preview, yes, Some(&backup), "check")
+        }
+        Command::Missing { from } => {
+            print_missing(&settings, from)?;
+            Ok(ExitCode::SUCCESS)
         }
         Command::Restore {
             from,
@@ -346,20 +443,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
             preset,
             talon,
         } => {
-            let backup = match from {
-                Some(path) => BackupDir::new(path),
-                None => ngplus_core::backup_dir::find_backups()
-                    .into_iter()
-                    .next()
-                    .map(|f| f.dir)
-                    .context("no NewGamePlus backup found on any drive; use --from")?,
-            };
-            if !backup.exists() {
-                bail!(
-                    "{} is not a NGplus backup (no manifest.toml)",
-                    backup.root().display()
-                );
-            }
+            let backup = backup_or_found(from)?;
             println!("Restoring from {}", backup.root().display());
             let (profile, from_backup) = settings.restore_profile(&backup);
             if from_backup {
@@ -372,6 +456,7 @@ pub fn run(command: Command) -> anyhow::Result<ExitCode> {
                     Part::Saves,
                     Part::Folders,
                     Part::Settings,
+                    Part::Extras,
                     Part::Drivers,
                     Part::Debloat,
                     Part::Snapshot,

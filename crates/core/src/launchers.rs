@@ -652,21 +652,7 @@ impl EpicJournal {
 
 /// Is the Epic Games Launcher running? Its records must not change under it.
 fn epic_running() -> bool {
-    let mut cmd = crate::process::command("tasklist");
-    cmd.args([
-        "/FI",
-        "IMAGENAME eq EpicGamesLauncher.exe",
-        "/NH",
-        "/FO",
-        "CSV",
-    ]);
-    crate::process::run(cmd)
-        .map(|o| {
-            o.stdout
-                .to_ascii_lowercase()
-                .contains("epicgameslauncher.exe")
-        })
-        .unwrap_or(false)
+    crate::process::running_programs().contains("epicgameslauncher.exe")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
